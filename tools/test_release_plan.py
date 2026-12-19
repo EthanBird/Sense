@@ -25,7 +25,7 @@ SCRIPT = ROOT / "tools" / "release_plan.py"
 LOCAL_RELEASE = ROOT / "tools" / "local_release.ps1"
 RELEASE_WORKFLOW = ROOT / ".github" / "workflows" / "release-v0.4.15.yml"
 APP_BUILD = ROOT / "app" / "build.gradle.kts"
-RELEASE_NOTES = ROOT / "docs" / "releases" / "v0.4.17.md"
+RELEASE_NOTES = ROOT / "docs" / "releases" / "v0.4.18.md"
 RELEASE_CERT = (
     ROOT
     / "docs"
@@ -307,22 +307,22 @@ class LocalReleaseContractTest(unittest.TestCase):
             APP_BUILD.read_text(encoding="utf-8"),
             str(APP_BUILD),
         )
-        self.assertEqual(AndroidVersion(name="0.4.17", code=49), current)
+        self.assertEqual(AndroidVersion(name="0.4.18", code=50), current)
         self.assertIn(current.tag, self.script)
         self.assertIn(current.apk_name, self.script)
         self.assertIn(
-            'Sense v0.4.17 - Agent memory browsing and settings workspace',
+            'Sense v0.4.18 - Keyboard, vocabulary and Agent improvements',
             self.script,
         )
         self.assertRegex(
             self.script,
-            re.compile(r"versionCode\s*(?:=|:)?\s*48", re.IGNORECASE),
+            re.compile(r"versionCode\s*(?:=|:)?\s*50", re.IGNORECASE),
         )
 
     def test_release_notes_are_pinned_and_used_for_stable_release(self) -> None:
         self.assertTrue(RELEASE_NOTES.is_file())
-        self.assertIn("# Sense v0.4.17", RELEASE_NOTES.read_text("utf-8"))
-        self.assertIn("v0.4.17.md", self.script)
+        self.assertIn("# Sense v0.4.18", RELEASE_NOTES.read_text("utf-8"))
+        self.assertIn("v0.4.18.md", self.script)
         self.assertIn("--notes-file", self.script)
         self.assertIn("$ReleaseIsPrerelease = $false", self.script)
         self.assertIn("--prerelease=$($ReleaseIsPrerelease.ToString().ToLowerInvariant())", self.script)

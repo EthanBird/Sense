@@ -449,7 +449,7 @@ EXPECTED_BUILD_AUTHORITY_SHA256: Mapping[Path, str] = {
     Path("agent-ui/build.gradle.kts"):
         "b06fa926610cb3ed5b297faf9958d7d3db521586e2148247c8a8839170d37ede",
     Path("app/build.gradle.kts"):
-        "871ec824c9a16fdf2f9b4730ae823c0bb9f2a47efee99b9d7f860925ed5eaea1",
+        "bcad237d201b7cae4e7afc4d3797bd0fc8b522b11abd099b56603346a06e6fc3",
     Path("benchmark/build.gradle.kts"):
         "999d9aba8d2813df7e108a9dece00c7f6406b3c5273e59f323d0565e650abf8b",
     Path("brain-api/build.gradle.kts"):
@@ -463,7 +463,7 @@ EXPECTED_BUILD_AUTHORITY_SHA256: Mapping[Path, str] = {
     Path("ime-service/build.gradle.kts"):
         "ca2ad3d8187ebde0cf6e9a2badf2a27649347e159533de4b10a92d20fd41e261",
     Path("ime-ui/build.gradle.kts"):
-        "37e4fbfcd9b5faaee37527ee6e0605078def27c160ec46d8205a1e508ff346bf",
+        "e45cece114fcc04448a202d13ff609bc14442c314881525f02b512ca9d363245",
     # Independent external editor used by the input-quality instrumented tests.
     # It is a reviewed Gradle module, never a production APK dependency.
     Path("input-quality-device/build.gradle.kts"):
