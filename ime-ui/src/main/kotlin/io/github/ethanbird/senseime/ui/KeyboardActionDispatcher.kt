@@ -204,7 +204,9 @@ internal class KeyboardActionDispatcher(
 
             is KeyAction.CommitText -> {
                 flushKeys()
-                actions.onText(action.text)
+                if (key.style == KeyStyle.SYMBOL || key.style == KeyStyle.EMOJI) {
+                    actions.onPaletteItem(action.text, key.style == KeyStyle.EMOJI)
+                } else actions.onText(action.text)
                 if (host.interactionPanel == KeyboardPanel.CLIPBOARD) {
                     host.interactionSetPanel(KeyboardPanel.LETTERS)
                 }
@@ -243,6 +245,10 @@ internal class KeyboardActionDispatcher(
             return
         }
         when (code) {
+            KeyCodes.FOOTER_ACTION -> {
+                flushKeys()
+                actions.onKey(code)
+            }
             KeyCodes.LETTERS -> {
                 flushKeys()
                 host.interactionSetPanel(KeyboardPanel.LETTERS)
@@ -279,7 +285,7 @@ internal class KeyboardActionDispatcher(
                     host.interactionClipboardPageIndex.coerceAtMost(pages - 1)
             }
 
-            KeyboardClipboardAction.REFRESH -> Unit
+            KeyboardClipboardAction.REFRESH, KeyboardClipboardAction.PIN, KeyboardClipboardAction.MANAGE -> Unit
         }
         actions.onClipboardAction(action, index)
         host.interactionRebuildKeys()

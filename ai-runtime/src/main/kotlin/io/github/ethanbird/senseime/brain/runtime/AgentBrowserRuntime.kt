@@ -32,13 +32,23 @@ class AgentBrowserRuntime private constructor(context: Context) {
     fun executeForTool(
         sessionId: String,
         arguments: AgentToolArguments.BrowserUse,
+    ): String = liveTool(sessionId, arguments) { _, _ -> }
+
+    /** Only a small quantized mosaic or geometry reaches the IME. Never send it to the model. */
+    fun liveTool(
+        sessionId: String,
+        arguments: AgentToolArguments.BrowserUse,
+        preview: (String, String) -> Unit,
     ): String {
         check(Looper.myLooper() != Looper.getMainLooper()) {
             "Browser tool execution must run off the WebView thread"
         }
         val tab = onMain { obtainTab(sessionId) }
         return tab.executionLock.withLock {
-            when (arguments.action) {
+            val initialUrl = arguments.url ?: onMain { tab.webView.url }
+            val initialHost = initialUrl?.let { android.net.Uri.parse(it).host }.orEmpty()
+            if (initialHost.isNotBlank()) runCatching { preview(initialHost.take(64), "") }
+            val result = when (arguments.action) {
                 AgentBrowserAction.NAVIGATE -> {
                     navigate(tab, checkNotNull(arguments.url))
                     actionResult(arguments.action, snapshot(tab, arguments.maxChars))
@@ -113,6 +123,19 @@ class AgentBrowserRuntime private constructor(context: Context) {
                     actionResult(arguments.action, snapshot(tab, arguments.maxChars))
                 }
             }
+            runCatching {
+                val response = org.json.JSONObject(result)
+                val page = response.getJSONObject("page")
+                val uri = android.net.Uri.parse(page.optString("url"))
+                val host = uri.host.orEmpty().take(64)
+                val rects = page.remove("layout")?.toString().orEmpty().take(450)
+                val showMosaic = page.remove("plainViewport") == true && uri.scheme == "https"
+                val mosaic = if (showMosaic) runCatching {
+                    onMain { mosaic(tab, uri.toString()) }
+                }.getOrNull() else null
+                runCatching { preview(host, mosaic ?: rects) }
+                response.toString()
+            }.getOrDefault(result)
         }
     }
 
@@ -190,8 +213,17 @@ class AgentBrowserRuntime private constructor(context: Context) {
                 };
               });
               const bodyText=clean(document.body ? document.body.innerText : '');
+              const w=Math.max(innerWidth,1), h=Math.max(innerHeight,1);
+              const norm=v=>Math.max(0,Math.min(99,Math.round(v*99)));
+              const layout=Array.from(document.querySelectorAll('h1,h2,h3,button,a,img,p,input,textarea,video'))
+                .slice(0,100).map(e=>e.getBoundingClientRect())
+                .filter(r=>r.width>4 && r.height>4 && r.top<h && r.bottom>0 && r.left<w && r.right>0)
+                .slice(0,28).map(r=>[norm(r.left/w),norm(r.top/h),norm(r.right/w),norm(r.bottom/h)].join(',')).join(';');
               return JSON.stringify({
-                url:location.href,
+                plainViewport: !document.querySelector(
+                  'input:not([type=hidden]),textarea,select,iframe,video,canvas,[contenteditable],[role=textbox]'
+                ),
+                layout, url:location.href,
                 title:(document.title || '').slice(0,256),
                 text:bodyText.slice(0, $bodyLimit),
                 truncated:bodyText.length > $bodyLimit,
@@ -202,6 +234,31 @@ class AgentBrowserRuntime private constructor(context: Context) {
         return evaluateString(tab, script).ifBlank {
             "{\"url\":\"\",\"title\":\"\",\"text\":\"\",\"elements\":[]}"
         }
+    }
+
+    /** Draw directly at very low resolution; never allocate or save a screen-sized frame. */
+    private fun mosaic(tab: BrowserTab, url: String): String? {
+        val view = tab.webView
+        val now = android.os.SystemClock.uptimeMillis()
+        if (view.url != url || view.width < 1 || view.height < 1 || view.progress < 100 ||
+            now - tab.frameAt < 500L) return null
+        tab.frameAt = now
+        val w = BrowserMosaic.WIDTH
+        val h = BrowserMosaic.HEIGHT
+        val tiny = Bitmap.createBitmap(w * 4, h * 4, Bitmap.Config.ARGB_8888)
+        try {
+            tiny.eraseColor(android.graphics.Color.WHITE)
+            val canvas = android.graphics.Canvas(tiny)
+            canvas.scale(tiny.width.toFloat() / view.width, tiny.height.toFloat() / view.height)
+            canvas.translate(-view.scrollX.toFloat(), -view.scrollY.toFloat())
+            view.draw(canvas)
+            val cells = Bitmap.createScaledBitmap(tiny, w, h, true)
+            try {
+                val pixels = IntArray(w * h)
+                cells.getPixels(pixels, 0, w, 0, 0, w, h)
+                return BrowserMosaic.pack(pixels)
+            } finally { cells.recycle() }
+        } finally { tiny.recycle() }
     }
 
     private fun evaluateBoolean(tab: BrowserTab, script: String): Boolean =
@@ -238,7 +295,7 @@ class AgentBrowserRuntime private constructor(context: Context) {
         check(Looper.myLooper() == Looper.getMainLooper())
         tabs[sessionId]?.let { return it }
         if (tabs.size >= MAX_TABS) {
-            val victim = tabs.entries.firstOrNull { !it.value.attached }
+            val victim = tabs.entries.firstOrNull { !it.value.attached && !it.value.executionLock.isLocked }
             if (victim != null) {
                 tabs.remove(victim.key)
                 victim.value.webView.destroy()
@@ -255,8 +312,20 @@ class AgentBrowserRuntime private constructor(context: Context) {
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
             mediaPlaybackRequiresUserGesture = true
             setSupportMultipleWindows(false)
-            userAgentString = "$userAgentString Sense-Agent/0.4.12"
+            val version = runCatching {
+                applicationContext.packageManager.getPackageInfo(applicationContext.packageName, 0).versionName
+            }.getOrNull().orEmpty()
+            userAgentString = "$userAgentString Sense-Agent/$version"
         }
+        // A tool-only WebView has no parent to measure it until the user takes over.
+        val density = applicationContext.resources.displayMetrics.density
+        val width = (390 * density).toInt().coerceIn(390, 1440)
+        val height = (760 * density).toInt().coerceIn(760, 2880)
+        tab.webView.measure(
+            android.view.View.MeasureSpec.makeMeasureSpec(width, android.view.View.MeasureSpec.EXACTLY),
+            android.view.View.MeasureSpec.makeMeasureSpec(height, android.view.View.MeasureSpec.EXACTLY),
+        )
+        tab.webView.layout(0, 0, width, height)
         CookieManager.getInstance().setAcceptCookie(true)
         tab.webView.webViewClient = object : WebViewClient() {
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
@@ -301,6 +370,7 @@ class AgentBrowserRuntime private constructor(context: Context) {
         val executionLock = ReentrantLock()
         val navigation = AtomicReference<CountDownLatch?>()
         var attached: Boolean = false
+        var frameAt: Long = -500L
     }
 
     companion object {

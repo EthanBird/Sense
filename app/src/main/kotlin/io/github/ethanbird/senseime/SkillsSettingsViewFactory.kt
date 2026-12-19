@@ -26,6 +26,7 @@ internal data class SkillsSettingsViewActions(
     val onResumeDraft: (String) -> Unit = {},
     val onBackToLibrary: () -> Unit = {},
     val onOpenActions: () -> Unit = {},
+    val onOpenPhrases: () -> Unit = {},
     val onCreate: () -> Unit,
     val onTemplateSelected: (SkillCreationTemplate) -> Unit,
     val onDiscard: () -> Unit,
@@ -121,7 +122,24 @@ internal class SkillsSettingsViewFactory(
                     views.dp(15).toFloat(),
                     activity.getColor(R.color.sense_accent),
                 )
-                setOnClickListener { actions.onTemplateSelected(template) }
+                setOnClickListener {
+                    val sample = when (template.key) {
+                        "polish" -> "我想问一下就是明天能不能早点到。\n\n→ 明天可以早点到吗？"
+                        "translate" -> "会议改到下午三点。\n\n→ The meeting has been moved to 3 PM."
+                        "summary" -> "今天先核对数字，周五由程彻发给客户。\n\n→ 今天：核对数字\n→ 周五：程彻发给客户"
+                        "reply" -> "明天几点方便开会？\n\n→ 我明天上午有空，你看几点合适？"
+                        else -> null
+                    }
+                    if (sample == null) {
+                        actions.onTemplateSelected(template)
+                    } else {
+                        android.app.AlertDialog.Builder(activity)
+                            .setTitle(template.label)
+                            .setMessage("示例 · 未调用模型\n\n$sample\n\n接下来可修改指令，再选择触发键。")
+                            .setPositiveButton("使用模板") { _, _ -> actions.onTemplateSelected(template) }
+                            .setNegativeButton("看看其他模板", null).show()
+                    }
+                }
             }
             templateRow.addView(
                 button,
@@ -147,6 +165,14 @@ internal class SkillsSettingsViewFactory(
                     addView(templateRow)
                 }.withTop(views.dp(12)),
             )
+            listOf(
+                "插入常用语 · 键盘设置中的快捷短语" to actions.onOpenPhrases,
+                "查询 API · 0 模型 token" to actions.onOpenActions,
+            ).forEach { (label, open) ->
+                val entry = views.secondaryButton(R.string.skills_library_back, open).apply { text = label }
+                templateButtons += entry
+                addView(entry.withTop(views.dp(8)))
+            }
             addView(cancelCreateButton.withTop(views.dp(10)))
         }
         val templateSection =

@@ -36,6 +36,7 @@ class AgentTerminalRuntime(context: Context) {
     fun execute(
         sessionId: String,
         arguments: AgentToolArguments.TerminalExec,
+        preview: ((String) -> Unit)? = null,
     ): AgentTerminalResult {
         val workspace = workspace(sessionId)
         val cwd = AgentTerminalWorkspacePolicy.resolve(workspace, arguments.cwd)
@@ -54,8 +55,9 @@ class AgentTerminalRuntime(context: Context) {
                 environment()["SENSE_AGENT_SESSION"] = AgentTerminalWorkspacePolicy.token(sessionId)
             }
             .start()
-        val stdout = BoundedProcessStream(process.inputStream, MAX_STREAM_BYTES)
-        val stderr = BoundedProcessStream(process.errorStream, MAX_STREAM_BYTES)
+        val tail = preview?.let { ToolOutputTail(it) }
+        val stdout = BoundedProcessStream(process.inputStream, MAX_STREAM_BYTES, tail)
+        val stderr = BoundedProcessStream(process.errorStream, MAX_STREAM_BYTES, tail)
         val stdoutThread = stdout.start("sense-terminal-stdout")
         val stderrThread = stderr.start("sense-terminal-stderr")
         val finished = try {
@@ -70,6 +72,7 @@ class AgentTerminalRuntime(context: Context) {
         }
         stdoutThread.join(STREAM_JOIN_MS)
         stderrThread.join(STREAM_JOIN_MS)
+        tail?.finish()
         return AgentTerminalResult(
             command = arguments.command,
             cwd = workspace.toPath().relativize(cwd.toPath()).toString().ifBlank { "." },
@@ -86,6 +89,9 @@ class AgentTerminalRuntime(context: Context) {
         sessionId: String,
         arguments: AgentToolArguments.TerminalExec,
     ): String = execute(sessionId, arguments).toToolJson()
+
+    fun liveTool(sessionId: String, arguments: AgentToolArguments.TerminalExec, preview: (String) -> Unit) =
+        execute(sessionId, arguments, preview).toToolJson()
 
     fun workspace(sessionId: String): File {
         val directory = File(
@@ -154,6 +160,7 @@ class AgentTerminalRuntime(context: Context) {
     private class BoundedProcessStream(
         private val input: java.io.InputStream,
         private val limit: Int,
+        private val tail: ToolOutputTail?,
     ) {
         private val output = ByteArrayOutputStream(limit.coerceAtMost(8_192))
         @Volatile
@@ -174,6 +181,7 @@ class AgentTerminalRuntime(context: Context) {
                     val read = stream.read(buffer)
                     if (read < 0) return
                     if (read == 0) continue
+                    tail?.append(buffer, read)
                     val remaining = limit - output.size()
                     if (remaining > 0) output.write(buffer, 0, minOf(read, remaining))
                     if (read > remaining) truncated = true

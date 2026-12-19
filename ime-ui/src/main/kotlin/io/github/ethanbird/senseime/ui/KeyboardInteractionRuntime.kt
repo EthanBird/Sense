@@ -87,8 +87,9 @@ internal fun interface KeyboardHaptics {
 
 internal class ViewKeyboardHaptics(
     private val view: View,
+    private val enabled: () -> Boolean = { true },
 ) : KeyboardHaptics {
     override fun perform(feedbackConstant: Int) {
-        view.performHapticFeedback(feedbackConstant)
+        if (enabled()) view.performHapticFeedback(feedbackConstant)
     }
 }

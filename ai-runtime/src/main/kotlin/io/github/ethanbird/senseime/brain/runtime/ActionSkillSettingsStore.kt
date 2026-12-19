@@ -42,6 +42,34 @@ class ActionSkillSettingsStore(context: Context) {
         }
     }
 
+    fun shortcuts(): List<ApiShortcut> = withLock { readShortcuts(readOrNull()) }
+
+    fun putShortcut(value: ApiShortcut) = withLock {
+        val document = readOrNull() ?: JSONObject().put("schema_version", SCHEMA_VERSION).put("enabled", JSONObject())
+        val previous = readShortcuts(document)
+        require(previous.none { it.key == value.key }) { "该按键已有 API 技能" }
+        document.put("shortcuts", org.json.JSONArray().apply {
+            (previous + value).forEach { put(it.json()) }
+        })
+        write(document)
+    }
+
+    fun removeShortcut(id: String): ApiShortcut? = withLock {
+        val document = readOrNull() ?: return@withLock null
+        val previous = readShortcuts(document)
+        val old = previous.find { it.id == id } ?: return@withLock null
+        document.put("shortcuts", org.json.JSONArray().apply {
+            previous.filterNot { it.id == id }.forEach { put(it.json()) }
+        })
+        write(document)
+        old
+    }
+
+    private fun readShortcuts(document: JSONObject?): List<ApiShortcut> {
+        val array = document?.optJSONArray("shortcuts") ?: return emptyList()
+        return List(array.length()) { ApiShortcut.from(array.getJSONObject(it)) }
+    }
+
     private fun readOrNull(): JSONObject? = try {
         JSONObject(file.openRead().bufferedReader(StandardCharsets.UTF_8).use { it.readText() }).also {
             require(it.getInt("schema_version") == SCHEMA_VERSION)

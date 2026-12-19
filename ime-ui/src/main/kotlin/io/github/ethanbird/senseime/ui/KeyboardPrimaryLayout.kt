@@ -126,6 +126,12 @@ internal class KeyboardPrimaryLayout(
         output: MutableList<Key>,
     ) {
         val top = viewHeight - metrics.systemBarHeight
+        metrics.footerLabel?.takeIf { viewWidth >= metrics.dp(228f) }?.let { label ->
+            output += Key(label, KeyAction.EmitKey(KeyCodes.FOOTER_ACTION),
+                RectF(viewWidth / 2f - metrics.dp(40f), top + metrics.dp(5f),
+                    viewWidth / 2f + metrics.dp(40f), viewHeight - metrics.dp(5f)),
+                style = KeyStyle.SYSTEM)
+        }
         KeyboardLayoutContract.systemBar.forEach { item ->
             val bounds = when (item.side) {
                 KeyboardLayoutContract.Side.LEFT -> RectF(

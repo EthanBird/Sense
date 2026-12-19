@@ -23,7 +23,7 @@
     <string name="settings_agent_memory">记忆与记录</string>
     <string name="settings_agent_memory_summary">了解原始记录、跨会话事件与保留机制</string>
     <string name="settings_agent_channels">远程信道</string>
-    <string name="settings_agent_channels_summary">接收远端消息，让本机 Sense 执行任务</string>
+    <string name="settings_agent_channels_summary">用我的账号控制远程 Agent，或允许外部调用本机 Sense</string>
     <string name="settings_agent_skills_summary">把常用工作保存为技能，绑定到键盘</string>
     <string name="settings_reading_config">正在读取本地配置…</string>
     <string name="skills_library_intro">把常做的事，变成顺手的技能</string>

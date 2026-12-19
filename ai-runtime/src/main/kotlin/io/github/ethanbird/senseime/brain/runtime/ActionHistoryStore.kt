@@ -96,7 +96,11 @@ class ActionHistoryStore private constructor(private val root: File) {
                 if (truncated) text = text.substringAfter('\n', "")
                 var scanned = 0
                 val hits = ArrayList<ActionHistorySearchHit>(maxResults)
-                text.lineSequence().filter(String::isNotBlank).toList().asReversed().forEach { line ->
+                var recordStart = length
+                text.split('\n').asReversed().forEach { line ->
+                    if (line.isEmpty() && recordStart == length) return@forEach
+                    recordStart -= line.toByteArray(StandardCharsets.UTF_8).size + 1L
+                    if (line.isBlank()) return@forEach
                     if (scanned >= MAX_SEARCH_RECORDS || hits.size >= maxResults) return@forEach
                     scanned += 1
                     runCatching { JSONObject(line) }.getOrNull()?.let { record ->
@@ -108,6 +112,8 @@ class ActionHistoryStore private constructor(private val root: File) {
                                 text = record.optString("lexical_text").take(MAX_EXCERPT_CHARS),
                                 source = "ACTION_SKILL:${record.optString("skill_id")}",
                                 requestId = record.optString("request_id"),
+                                evidenceOffset = recordStart,
+                                occurredAtMs = record.optLong("occurred_at_epoch_ms"),
                                 score = matched * 100 + if (candidate.contains(normalized)) 1_000 else 0,
                             )
                         }
@@ -132,6 +138,27 @@ class ActionHistoryStore private constructor(private val root: File) {
                 output.write(encoded)
                 output.fd.sync()
             }
+        }
+    }
+
+    /** Local evidence reader only. Seeks a remembered record boundary and validates its id. */
+    internal fun evidence(id: String, offset: Long): String? = withStoreLock {
+        if (!file.exists() || offset < 0L) return@withStoreLock null
+        RandomAccessFile(file, "r").use { input ->
+            if (offset >= input.length()) return@withStoreLock null
+            if (offset > 0) {
+                input.seek(offset - 1)
+                if (input.read() != 10) return@withStoreLock null
+            }
+            val size = minOf(input.length() - offset, MAX_RECORD_BYTES.toLong() + 1).toInt()
+            val bytes = ByteArray(size)
+            input.seek(offset)
+            input.readFully(bytes)
+            val n = bytes.indexOf(10.toByte()).takeIf { it >= 0 } ?: size
+            require(n <= MAX_RECORD_BYTES)
+            val record = JSONObject(bytes.decodeToString(0, n))
+            if ("action:" + record.optString("event_id") != id) return@withStoreLock null
+            record.optString("lexical_text").take(65_536)
         }
     }
 
@@ -188,6 +215,8 @@ class ActionHistoryStore private constructor(private val root: File) {
                         source = "ACTION_SKILL:${record.optString("skill_id")}",
                         requestId = record.optString("request_id"),
                         score = 0,
+                        evidenceOffset = start + position,
+                        occurredAtMs = record.optLong("occurred_at_epoch_ms"),
                     )
                 }
                 val next = (start + position).takeIf { it > 0 }
@@ -276,6 +305,8 @@ data class ActionHistorySearchHit(
     val source: String,
     val requestId: String,
     val score: Int,
+    val occurredAtMs: Long = 0L,
+    val evidenceOffset: Long = -1L,
 )
 
 data class ActionHistorySearchPage(

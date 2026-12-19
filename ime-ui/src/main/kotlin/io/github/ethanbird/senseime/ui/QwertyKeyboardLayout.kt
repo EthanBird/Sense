@@ -9,9 +9,12 @@ internal object QwertyKeyboardLayout : KeyboardLetterLayout {
         metrics: KeyboardMetrics,
         output: MutableList<Key>,
     ) {
-        val top = request.chromeBottom + metrics.dp(7f)
+        var top = request.chromeBottom + metrics.dp(7f)
         val bottom = request.viewHeight - metrics.systemBarHeight - metrics.dp(7f)
-        val rowHeight = (bottom - top - metrics.keyGap * 3f) / 4f
+        val start = output.size
+        val digits = metrics.typing.numberRow && bottom - top >= metrics.dp(204f)
+        val rows = if (digits) 5 else 4
+        val rowHeight = (bottom - top - metrics.keyGap * (rows - 1)) / rows
         if (
             rowHeight <= 0f ||
             request.viewWidth <= metrics.horizontalPadding * 2f
@@ -19,6 +22,14 @@ internal object QwertyKeyboardLayout : KeyboardLetterLayout {
             return
         }
 
+        if (digits) {
+            val w = (request.viewWidth - 2 * metrics.horizontalPadding - 9 * metrics.keyGap) / 10
+            "1234567890".forEachIndexed { i, c ->
+                val x = metrics.horizontalPadding + i * (w + metrics.keyGap)
+                output += Key(c.toString(), KeyAction.CommitText(c.toString()), RectF(x, top, x + w, top + rowHeight))
+            }
+            top += rowHeight + metrics.keyGap
+        }
         appendLetterRow(
             characters = "qwertyuiop",
             y = top,
@@ -70,6 +81,19 @@ internal object QwertyKeyboardLayout : KeyboardLetterLayout {
             metrics = metrics,
             output = output,
         )
+        val hand = metrics.typing.hand
+        if (hand != io.github.ethanbird.senseime.config.HandLayout.FULL || metrics.typing.edgeDp > 0) {
+            val wanted = if (hand == io.github.ethanbird.senseime.config.HandLayout.FULL) request.viewWidth.toFloat()
+                else request.viewWidth * .82f
+            val outer = maxOf(wanted, metrics.dp(295f)).coerceAtMost(request.viewWidth.toFloat())
+            val inset = minOf(metrics.dp(metrics.typing.edgeDp.toFloat()), ((outer - metrics.dp(282f)) / 2f).coerceAtLeast(0f))
+            val span = outer - 2 * inset
+            val offset = inset + if (hand == io.github.ethanbird.senseime.config.HandLayout.RIGHT) request.viewWidth - outer else 0f
+            for (i in start until output.size) with(output[i].bounds) {
+                left = offset + left * span / request.viewWidth
+                right = offset + right * span / request.viewWidth
+            }
+        }
     }
 
     private fun appendLetterRow(

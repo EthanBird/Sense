@@ -30,11 +30,11 @@ internal class AgentDraftBuffer(
     fun contextBeforeCursor(maxLength: Int): String =
         text.substring(0, cursor).takeLast(maxLength.coerceAtLeast(0))
 
+    fun canInsert(value: CharSequence): Boolean = value.length <= maxChars - text.length
+
     fun insert(value: CharSequence): Boolean {
         if (value.isEmpty()) return true
-        val available = maxChars - text.length
-        if (available <= 0) return false
-        if (value.length > available) return false
+        if (!canInsert(value)) return false
         val accepted = value.toString()
         recordMutation()
         text = text.substring(0, cursor) + accepted + text.substring(cursor)
@@ -44,11 +44,16 @@ internal class AgentDraftBuffer(
 
     fun deleteBackward(): Boolean {
         if (cursor <= 0) return false
-        val start = Character.offsetByCodePoints(text, cursor, -1)
+        val start = cursor - GraphemeDeletion.length(text.substring((cursor - 128).coerceAtLeast(0), cursor))
         recordMutation()
         text = text.removeRange(start, cursor)
         cursor = start
         return true
+    }
+
+    fun placeCursor(offset: Int) {
+        cursor = offset.coerceIn(0, text.length)
+        if (cursor in 1 until text.length && text[cursor].isLowSurrogate() && text[cursor - 1].isHighSurrogate()) cursor--
     }
 
     fun moveCursor(deltaCodePoints: Int): Boolean {

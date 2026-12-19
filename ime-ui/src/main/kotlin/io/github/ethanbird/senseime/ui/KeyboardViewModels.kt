@@ -185,6 +185,7 @@ internal class Key(
 ) {
     /** Primitive hot-path projection; reading a key code never allocates. */
     val code: Int = action.keyCode
+    var releasedAt: Long = 0L
 
     internal var physicalId: PhysicalKeyId? = null
 }

@@ -138,7 +138,7 @@ class SenseAgentHubBridgeService : Service() {
             val accepted = runCatching {
                 when (command) {
                     is AgentHubIpcCommand.SendPrepared -> port.sendPrepared(command.prepared)
-                    is AgentHubIpcCommand.Stop -> port.stop()
+                    is AgentHubIpcCommand.Stop -> command.matches(port.currentProjection()) && port.stop()
                     is AgentHubIpcCommand.ClearConversation -> port.clearConversation()
                     is AgentHubIpcCommand.OpenConversation ->
                         port.openConversation(command.conversationId)

@@ -18,6 +18,17 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <activity android:name=".RemoteChatsActivity" android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+        <activity android:name=".TelegramWebFirst" android:exported="false"
+            android:process=":telegram_one" android:windowSoftInputMode="adjustResize" />
+        <activity android:name=".TelegramWebSecond" android:exported="false"
+            android:process=":telegram_two" android:windowSoftInputMode="adjustResize" />
+        <activity
+            android:name=".MemoryReaderActivity"
+            android:exported="false"
+            android:process=":brain"
+            android:windowSoftInputMode="adjustResize" />
         <activity
             android:name=".AgentHubActivity"
             android:exported="false"

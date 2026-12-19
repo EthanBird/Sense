@@ -71,6 +71,16 @@ class PersistentUserLexicon private constructor(
             memory.demoteInContext(fullPinyin, text, feedback, context, expectedSelectionAtMillis)
         }
 
+    internal fun personalEntries() = memory.personalEntries()
+
+    internal fun retractLatest(value: LearnedPhrase): Boolean = synchronized(lifecycleLock) {
+        !closed && memory.retractLatest(value)
+    }
+
+    internal fun undoForget(value: LearnedPhrase): Boolean = synchronized(lifecycleLock) {
+        !closed && memory.undoForget(value)
+    }
+
     override fun close() {
         synchronized(lifecycleLock) {
             if (closed) return

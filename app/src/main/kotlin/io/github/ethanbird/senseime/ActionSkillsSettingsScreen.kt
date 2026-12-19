@@ -29,6 +29,7 @@ internal class ActionSkillsSettingsScreen(
     fun createView(): View = LinearLayout(activity).apply {
         orientation = LinearLayout.VERTICAL
         addView(views.text(R.string.action_skills_body, 13f, R.color.sense_secondary))
+        addView(ApiShortcutEditor(activity, views, tasks).withTop(views.dp(14)))
         status = views.text(R.string.action_skills_loading, 12f, R.color.sense_secondary).also {
             addView(it.withTop(views.dp(10)))
         }

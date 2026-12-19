@@ -124,7 +124,7 @@ internal class AboutSettingsScreen(
         )
         addView(
             views.text(
-                R.string.version_label,
+                activity.getString(R.string.version_label, views.installedVersion),
                 12f,
                 R.color.sense_secondary,
                 Typeface.NORMAL,

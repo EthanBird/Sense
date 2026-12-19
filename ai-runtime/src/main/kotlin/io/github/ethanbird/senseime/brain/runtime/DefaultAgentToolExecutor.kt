@@ -25,6 +25,8 @@ data class AgentMemorySearchHit(
     val source: String = "",
     val channel: String = "session_evidence",
     val evidenceRecordIds: List<String> = emptyList(),
+    val occurredAtMs: Long = 0L,
+    val localEvidenceOffset: Long = -1L,
 )
 
 data class AgentMemorySearchCoverage(
@@ -117,6 +119,8 @@ fun interface AgentBrowserToolSource {
 class DefaultAgentToolExecutor(
     private val memorySource: AgentMemorySearchSource = AgentMemorySearchSource.EMPTY,
     private val skillSource: AgentSkillToolSource = AgentSkillToolSource.UNAVAILABLE,
+    private val liveTerminal: ((AgentToolCall, AgentToolArguments.TerminalExec) -> String)? = null,
+    private val liveBrowser: ((AgentToolCall, AgentToolArguments.BrowserUse) -> String)? = null,
     private val terminalSource: AgentTerminalToolSource = AgentTerminalToolSource.UNAVAILABLE,
     private val browserSource: AgentBrowserToolSource = AgentBrowserToolSource.UNAVAILABLE,
     private val connectTimeoutMs: Int = 8_000,
@@ -128,10 +132,10 @@ class DefaultAgentToolExecutor(
             is AgentToolArguments.WebSearch -> webSearch(arguments)
             is AgentToolArguments.WebFetch -> webFetch(arguments)
             is AgentToolArguments.BrowserUse -> success(
-                browserSource.execute(call.sessionId, arguments),
+                liveBrowser?.invoke(call, arguments) ?: browserSource.execute(call.sessionId, arguments),
             )
             is AgentToolArguments.TerminalExec -> success(
-                terminalSource.execute(call.sessionId, arguments),
+                liveTerminal?.invoke(call, arguments) ?: terminalSource.execute(call.sessionId, arguments),
             )
             is AgentToolArguments.Calculator -> calculate(arguments)
             is AgentToolArguments.MemorySearch -> memorySearch(

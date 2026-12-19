@@ -1,6 +1,12 @@
 package io.github.ethanbird.senseime.agent.ui
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -180,6 +186,9 @@ private fun DirectActionArea(
                     Spacer(Modifier.width(7.dp))
                     Text(
                         action.title,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
                         color = palette.textPrimary,
                         fontSize = 12.5.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -212,6 +221,8 @@ private fun DirectActionArea(
                         Column(Modifier.weight(1f)) {
                             Text(
                                 action.primaryValue,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
                                 color = palette.textPrimary,
                                 fontSize = 18.sp,
                                 fontWeight = FontWeight.Bold,
@@ -226,7 +237,7 @@ private fun DirectActionArea(
                         }
                         CompactActionButton("刷新", actions.onGoldQuote)
                         Spacer(Modifier.width(6.dp))
-                        CompactActionButton("分析") { actions.onAnalyzeAction(action) }
+                        CompactActionButton("分析草稿") { actions.onAnalyzeAction(action) }
                         Spacer(Modifier.width(6.dp))
                         CompactActionButton("写入") { actions.onInsertAction(action) }
                     }
@@ -581,6 +592,10 @@ private fun AgentOverflowMenu(
                 actions.onHistory()
                 actions.onDismissMenu()
             }
+            AgentMenuRow("我的远程会话", palette.textPrimary) {
+                actions.onDismissMenu()
+                actions.onRemoteChats()
+            }
             AgentMenuRow("收起到键盘", palette.textPrimary) {
                 actions.onClose()
                 actions.onDismissMenu()
@@ -832,7 +847,7 @@ private fun AgentConversation(
             items(state.messages, key = AgentMessageUi::id) { message ->
                 when (message.role) {
                     AgentMessageRole.USER -> UserMessage(message)
-                    AgentMessageRole.ASSISTANT -> AssistantMessage(message, actions)
+                    AgentMessageRole.ASSISTANT -> AssistantMessage(message, actions, state.originalSelection.takeIf { message == state.messages.lastOrNull() }.orEmpty())
                 }
             }
             items(state.tools, key = { "tool-pill-${it.id}" }) { tool ->
@@ -926,6 +941,7 @@ private fun UserMessage(message: AgentMessageUi) {
 private fun AssistantMessage(
     message: AgentMessageUi,
     actions: AgentUiActions,
+    original: String,
 ) {
     val palette = LocalAgentPalette.current
     Column(
@@ -934,20 +950,43 @@ private fun AssistantMessage(
             .padding(top = 3.dp),
     ) {
         AssistantIdentity()
+        if (original.isNotEmpty()) {
+            var showFull by remember(original) { mutableStateOf(false) }
+            Surface(
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
+                    .clickable { showFull = !showFull },
+                color = palette.toolSurface, shape = RoundedCornerShape(12.dp),
+            ) {
+                Text(
+                    text = "原选区 · " + (if (showFull) "收起" else "展开") + "\n" + original,
+                    maxLines = if (showFull) Int.MAX_VALUE else 3,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    color = palette.textSecondary, fontSize = 13.sp, modifier = Modifier.padding(10.dp),
+                )
+            }
+        }
         MarkdownContent(
             markdown = message.text,
             modifier = Modifier.padding(top = 7.dp),
         )
         Row(Modifier.padding(top = 4.dp)) {
             Text(
-                text = "写入当前输入框",
+                text = if (original.isEmpty()) "写入当前输入框" else "替换选区",
                 color = palette.accent,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Medium,
                 modifier = Modifier
                     .clickable { actions.onInsertMessage(message) }
-                    .padding(vertical = 5.dp, horizontal = 2.dp),
+                    .padding(vertical = 12.dp, horizontal = 2.dp),
             )
+            if (original.isNotEmpty()) {
+                Spacer(Modifier.width(16.dp))
+                Text(
+                    text = "插在后面", color = palette.accent, fontSize = 12.sp,
+                    modifier = Modifier.clickable { actions.onAppendMessage(message) }
+                        .padding(vertical = 12.dp, horizontal = 2.dp),
+                )
+            }
             Spacer(Modifier.width(16.dp))
             Text(
                 text = "复制",
@@ -955,7 +994,7 @@ private fun AssistantMessage(
                 fontSize = 12.sp,
                 modifier = Modifier
                     .clickable { actions.onCopyMessage(message) }
-                    .padding(vertical = 5.dp, horizontal = 2.dp),
+                    .padding(vertical = 12.dp, horizontal = 2.dp),
             )
         }
     }
@@ -1138,20 +1177,54 @@ private fun ToolPreviewThumbnail(
         Text(
             text = when (tool.kind) {
                 AgentToolKind.TERMINAL -> "$ ${tool.title}"
-                AgentToolKind.BROWSER -> "▣ ${tool.title}"
+                AgentToolKind.BROWSER -> tool.liveText.ifBlank { "▣ ${tool.title}" }
                 AgentToolKind.GENERIC -> "✦ ${tool.title}"
             },
             color = foreground,
-            fontSize = 7.sp,
+            fontSize = 8.5.sp,
             fontFamily = FontFamily.Monospace,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-        Text(
-            text = tool.detail.ifBlank { toolStateLabel(tool.state) },
-            color = foreground.copy(alpha = 0.84f),
-            fontSize = 5.8.sp,
-            lineHeight = 7.sp,
+        if (tool.kind == AgentToolKind.BROWSER && tool.pageLayout.startsWith("m1:") &&
+            tool.pageLayout.length == 3 + 24 * 14
+        ) {
+            val cells = remember(tool.pageLayout) {
+                val alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+                IntArray(24 * 14) { index ->
+                    val n = alphabet.indexOf(tool.pageLayout[index + 3]).coerceAtLeast(0)
+                    android.graphics.Color.rgb((n shr 4) * 85, ((n shr 2) and 3) * 85, (n and 3) * 85)
+                }
+            }
+            androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().weight(1f).padding(top = 3.dp)) {
+                val w = size.width / 24
+                val h = size.height / 14
+                cells.forEachIndexed { index, cell ->
+                    drawRect(Color(cell), androidx.compose.ui.geometry.Offset(index % 24 * w, index / 24 * h),
+                        androidx.compose.ui.geometry.Size(w + 0.5f, h + 0.5f))
+                }
+            }
+        } else if (tool.kind == AgentToolKind.BROWSER && tool.pageLayout.isNotBlank()) {
+            val rects = remember(tool.pageLayout) {
+                tool.pageLayout.split(';').mapNotNull { row ->
+                    row.split(',').mapNotNull { it.toIntOrNull()?.coerceIn(0, 99) }.takeIf { it.size == 4 }
+                }
+            }
+            androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().weight(1f).padding(top = 3.dp)) {
+                for ((x, y, right, bottom) in rects) {
+                    if (right <= x || bottom <= y) continue
+                    drawRect(foreground.copy(alpha = 0.55f),
+                        androidx.compose.ui.geometry.Offset(size.width * x / 99, size.height * y / 99),
+                        androidx.compose.ui.geometry.Size(size.width * (right - x) / 99, size.height * (bottom - y) / 99))
+                }
+            }
+        } else Text(
+            text = if (terminal) tool.liveText.ifBlank { tool.detail }.trimEnd().lineSequence().toList().takeLast(4)
+                .joinToString("\n").takeLast(150).ifBlank { toolStateLabel(tool.state) }
+            else tool.detail.ifBlank { toolStateLabel(tool.state) },
+            color = foreground.copy(alpha = 0.94f),
+            fontSize = 8.sp,
+            lineHeight = 10.sp,
             fontFamily = FontFamily.Monospace,
             maxLines = 6,
             overflow = TextOverflow.Ellipsis,
@@ -1232,7 +1305,11 @@ private fun AgentComposer(
                     .padding(horizontal = 13.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                ComposerText(state, Modifier.weight(1f))
+                ComposerText(state, Modifier.weight(1f), actions.onPlaceCursor)
+                if (state.draft.isNotBlank()) {
+                    CompactActionButton("写入") { actions.onInsertDraft() }
+                    Spacer(Modifier.width(4.dp))
+                }
                 SmallComposerButton("⌄", "收起输入框", actions.onCloseComposer)
                 Spacer(Modifier.width(8.dp))
                 SendOrStopButton(state, actions)
@@ -1244,14 +1321,14 @@ private fun AgentComposer(
                     .clickable(onClick = actions.onComposerTap)
                     .padding(horizontal = 12.dp, vertical = 9.dp),
             ) {
-                ComposerText(state, Modifier.fillMaxWidth())
+                ComposerText(state, Modifier.fillMaxWidth().heightIn(max = 70.dp))
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(top = 9.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    SmallComposerButton("＋", "添加", actions.onAdd)
+                    SmallComposerButton("＋", "引用当前选区", actions.onAdd)
                     Spacer(Modifier.width(8.dp))
                     SmallComposerButton("／", "快捷指令", actions.onSlash)
                     Spacer(Modifier.weight(1f))
@@ -1268,7 +1345,22 @@ private fun AgentComposer(
 private fun ComposerText(
     state: AgentUiState,
     modifier: Modifier,
+    place: ((Int) -> Unit)? = null,
 ) {
+    val scroll = rememberScrollState()
+    var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
+    val cursorIndex = state.draftCursor.coerceIn(0, state.draft.length)
+    LaunchedEffect(layout, cursorIndex, state.composing, scroll.viewportSize) {
+        val result = layout ?: return@LaunchedEffect
+        if (!state.composing || scroll.viewportSize == 0) return@LaunchedEffect
+        val rect = result.getCursorRect(cursorIndex.coerceAtMost(result.layoutInput.text.length))
+        val target = when {
+            rect.top < scroll.value -> rect.top.toInt()
+            rect.bottom > scroll.value + scroll.viewportSize -> rect.bottom.toInt() - scroll.viewportSize
+            else -> return@LaunchedEffect
+        }
+        scroll.scrollTo(target.coerceAtLeast(0))
+    }
     val palette = LocalAgentPalette.current
     val visibleDraft = if (state.composing) {
         val cursor = state.draftCursor.coerceIn(0, state.draft.length)
@@ -1277,7 +1369,7 @@ private fun ComposerText(
         state.draft
     }
     Text(
-        text = visibleDraft.ifEmpty { "发消息给 Sense（@ 提及文件）" },
+        text = visibleDraft.ifEmpty { "发消息给 Sense · ＋ 引用选区" },
         color = if (state.draft.isEmpty() && !state.composing) {
             palette.textTertiary
         } else {
@@ -1285,9 +1377,15 @@ private fun ComposerText(
         },
         fontSize = 16.5.sp,
         lineHeight = 22.sp,
-        maxLines = if (state.composing) 4 else 3,
-        overflow = TextOverflow.Ellipsis,
-        modifier = modifier,
+        onTextLayout = { layout = it },
+        modifier = modifier.verticalScroll(scroll).then(
+            if (place == null) Modifier else Modifier.pointerInput(cursorIndex, place) {
+                detectTapGestures { point ->
+                    val offset = layout?.getOffsetForPosition(point) ?: return@detectTapGestures
+                    place(if (offset > cursorIndex) offset - 1 else offset)
+                }
+            },
+        ),
     )
 }
 

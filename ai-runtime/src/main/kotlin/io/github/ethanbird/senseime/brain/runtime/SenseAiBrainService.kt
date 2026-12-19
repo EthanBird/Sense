@@ -70,6 +70,7 @@ class SenseAiBrainService : Service() {
     private var journalOpenFailure: Throwable? = null
     private var active: ActiveRun? = null
     private var durableRunPromoted = false
+    private var promotedIdentity: Pair<String, Long>? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private val outboundDeliveries =
         BrainIpcSerialDeliveryQueue<OutboundDelivery>()
@@ -102,6 +103,7 @@ class SenseAiBrainService : Service() {
             journal = { journal },
             actionHistory = { actionHistoryStore },
         )
+        localReader = this
         val skillSource = object : AgentSkillToolSource {
             override fun read(skillId: String, revision: Long): AgentSkillDefinition? =
                 skillStore.readRevision(skillId, revision).getOrThrow()
@@ -114,12 +116,16 @@ class SenseAiBrainService : Service() {
             toolExecutor = DefaultAgentToolExecutor(
                 memorySource = memorySource,
                 skillSource = skillSource,
-                terminalSource = AgentTerminalToolSource(
-                    AgentRuntimeComponents.terminal(application)::executeForTool,
-                ),
-                browserSource = AgentBrowserToolSource(
-                    AgentRuntimeComponents.browser(application)::executeForTool,
-                ),
+                liveTerminal = { call, args ->
+                    AgentRuntimeComponents.terminal(application).liveTool(call.sessionId, args) { tail ->
+                        SenseAgentHubRuntime.preview(call, tail, "")
+                    }
+                },
+                liveBrowser = { call, args ->
+                    AgentRuntimeComponents.browser(application).liveTool(call.sessionId, args) { host, layout ->
+                        SenseAgentHubRuntime.preview(call, host, layout)
+                    }
+                },
             ),
         )
         admissionLane = BrainAdmissionSerialLane(
@@ -132,13 +138,21 @@ class SenseAiBrainService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            ACTION_PROMOTE_DURABLE_RUN -> promoteDurableRun()
-            ACTION_STOP_DURABLE_RUN -> stopDurableRunFromNotification()
+            ACTION_PROMOTE_DURABLE_RUN -> {
+                promotedIdentity = intent.getStringExtra("requestId")?.let { it to intent.getLongExtra("generation", -1L) }
+                promoteDurableRun()
+            }
+            ACTION_STOP_DURABLE_RUN -> {
+                val identity = intent.getStringExtra("requestId")?.let { it to intent.getLongExtra("generation", -1L) }
+                if (identity != null && identity == promotedIdentity) stopDurableRunFromNotification(identity)
+                else if (!durableRunPromoted) stopSelf(startId)
+            }
         }
         return START_NOT_STICKY
     }
 
     override fun onDestroy() {
+        if (localReader === this) localReader = null
         val previous = synchronized(activeLock) {
             active.also {
                 active = null
@@ -572,6 +586,7 @@ class SenseAiBrainService : Service() {
             startForeground(RUNNING_NOTIFICATION_ID, notification)
         }
         val manager = getSystemService(PowerManager::class.java)
+        releaseWakeLock()
         wakeLock = manager.newWakeLock(
             PowerManager.PARTIAL_WAKE_LOCK,
             "$packageName:sense-agent-run",
@@ -581,8 +596,9 @@ class SenseAiBrainService : Service() {
         }
     }
 
-    private fun stopDurableRunFromNotification() {
+    private fun stopDurableRunFromNotification(identity: Pair<String, Long>) {
         val current = synchronized(activeLock) {
+            if (active != null && active?.identity != identity) return
             active?.also {
                 it.admissionCancellation = HarnessCancelReason.CALLER_REQUESTED
             }
@@ -611,7 +627,9 @@ class SenseAiBrainService : Service() {
 
     private fun finishDurableRun(event: AiEvent?) {
         if (!durableRunPromoted) return
+        if (event != null && promotedIdentity != (event.requestId to event.runGeneration)) return
         durableRunPromoted = false
+        promotedIdentity = null
         releaseWakeLock()
         stopForeground(STOP_FOREGROUND_REMOVE)
         val completedText = when (event) {
@@ -643,7 +661,7 @@ class SenseAiBrainService : Service() {
             else -> null
         }?.take(120) ?: return
         mainHandler.post {
-            if (!durableRunPromoted) return@post
+            if (!durableRunPromoted || promotedIdentity != (event.requestId to event.runGeneration)) return@post
             getSystemService(NotificationManager::class.java).notify(
                 RUNNING_NOTIFICATION_ID,
                 runningNotification(status),
@@ -685,7 +703,11 @@ class SenseAiBrainService : Service() {
                         this,
                         2,
                         Intent(this, SenseAiBrainService::class.java)
-                            .setAction(ACTION_STOP_DURABLE_RUN),
+                            .setAction(ACTION_STOP_DURABLE_RUN)
+                            .setData(android.net.Uri.Builder().scheme("sense-stop").authority("run")
+                                .appendPath(promotedIdentity?.first.orEmpty()).appendPath(promotedIdentity?.second.toString()).build())
+                            .putExtra("requestId", promotedIdentity?.first)
+                            .putExtra("generation", promotedIdentity?.second ?: -1L),
                         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
                     ),
                 ).build(),
@@ -1104,6 +1126,40 @@ class SenseAiBrainService : Service() {
             "io.github.ethanbird.senseime.action.PROMOTE_AGENT_RUN"
         const val ACTION_STOP_DURABLE_RUN =
             "io.github.ethanbird.senseime.action.STOP_AGENT_RUN"
+        @Volatile private var localReader: SenseAiBrainService? = null
+
+        fun readEvidence(id: String, offset: Long, deliver: (Result<String>) -> Unit) {
+            val service = localReader
+            PROCESS_ADMISSION_EXECUTOR.execute {
+                val result = runCatching {
+                    check(service != null && service === localReader)
+                    requireNotNull(service.memorySource.readEvidence(id, offset))
+                }
+                Handler(Looper.getMainLooper()).post { deliver(result) }
+            }
+        }
+
+        /** Same-process settings reader. History stays with the sole journal owner in :brain. */
+        fun readLocalMemory(
+            channel: String, cursor: String?, query: String,
+            deliver: (Result<AgentMemorySearchPage>) -> Unit,
+        ) {
+            val service = localReader
+            PROCESS_ADMISSION_EXECUTOR.execute {
+                val result = runCatching {
+                    check(service != null && localReader === service)
+                    if (channel == "session_evidence" || channel == "experience_event") checkNotNull(service.journal)
+                    if (query.isNotBlank()) service.memorySource.searchPage(query, 20, null, null)
+                    else service.memorySource.browsePage(
+                        io.github.ethanbird.senseime.brain.api.AgentToolArguments.MemorySearch(
+                            maxResults = 12, channel = channel, cursor = cursor,
+                        ), null, null,
+                    )
+                }
+                Handler(Looper.getMainLooper()).post { deliver(result) }
+            }
+        }
+
         private const val AGENT_HISTORY_DIRECTORY = "agent-history"
         private const val AGENT_HUB_ACTIVITY =
             "io.github.ethanbird.senseime.AgentHubActivity"

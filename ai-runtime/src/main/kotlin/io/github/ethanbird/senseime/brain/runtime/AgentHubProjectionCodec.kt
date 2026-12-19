@@ -20,7 +20,7 @@ internal object AgentHubProjectionCodec {
     const val MAX_WIRE_CONVERSATIONS = 16
 
     private const val MAGIC = 0x53485052 // SHPR
-    private const val VERSION = 3
+    private const val VERSION = 4
     private const val MAX_LATEST_MESSAGE_TEXT_BYTES = 40 * 1024
     private const val MAX_OLDER_MESSAGE_TEXT_BYTES = 3 * 1024
     private const val MAX_PREVIEW_BYTES = 32 * 1024
@@ -79,6 +79,8 @@ internal object AgentHubProjectionCodec {
                 output.writeUtf8(tool.title, MAX_TITLE_BYTES)
                 output.writeUtf8(tool.detail, MAX_DETAIL_BYTES)
                 output.writeInt(tool.state.ordinal)
+                output.writeUtf8(tool.liveText, 960)
+                output.writeUtf8(tool.pageLayout, 450)
             }
 
             output.writeInt(value.conversations.size)
@@ -163,6 +165,8 @@ internal object AgentHubProjectionCodec {
                 title = input.readUtf8(MAX_TITLE_BYTES),
                 detail = input.readUtf8(MAX_DETAIL_BYTES),
                 state = input.readEnum(),
+                liveText = input.readUtf8(960),
+                pageLayout = input.readUtf8(450),
             )
         }
         val conversations = input.readCount(MAX_WIRE_CONVERSATIONS) {
@@ -243,6 +247,8 @@ internal object AgentHubProjectionCodec {
                     toolName = tool.toolName?.boundedUtf8(MAX_TOOL_NAME_BYTES),
                     title = tool.title.boundedUtf8(MAX_TITLE_BYTES, markTruncated = true),
                     detail = tool.detail.boundedUtf8(MAX_DETAIL_BYTES, markTruncated = true),
+                    liveText = tool.liveText.boundedUtf8(960),
+                    pageLayout = tool.pageLayout.boundedUtf8(450),
                 )
             },
             preview = preview.boundedUtf8(MAX_PREVIEW_BYTES, markTruncated = true),

@@ -14,7 +14,14 @@ internal sealed interface AgentHubIpcCommand {
         val prepared: AgentHubPreparedRun,
     ) : AgentHubIpcCommand
 
-    data class Stop(override val clientCommandId: String) : AgentHubIpcCommand
+    data class Stop(
+        override val clientCommandId: String,
+        val requestId: String = "",
+        val generation: Long = 0L,
+    ) : AgentHubIpcCommand {
+        fun matches(state: AgentHubProjection): Boolean =
+            requestId.isNotBlank() && state.running && state.requestId == requestId && state.generation == generation
+    }
 
     data class ClearConversation(override val clientCommandId: String) : AgentHubIpcCommand
 
@@ -118,7 +125,8 @@ internal data class AgentHubCommandProjectionProof(
         }
         if (next.revision <= submittedServerRevision) return false
         return when (command) {
-            is AgentHubIpcCommand.Stop -> priorRunning && !next.running
+            is AgentHubIpcCommand.Stop -> priorRunning && !next.running &&
+                (command.requestId.isEmpty() || next.generation == command.generation)
             is AgentHubIpcCommand.ClearConversation ->
                 priorMessageTotalCount > 0 && !next.running && next.messageTotalCount == 0
             is AgentHubIpcCommand.CancelAction ->
@@ -254,6 +262,10 @@ internal object AgentHubIpcProtocol {
                 output.writeUtf8(command.prepared.userMessage, MAX_MESSAGE_BYTES)
                 output.writeLong(command.prepared.userCreatedAtEpochMs)
             }
+            is AgentHubIpcCommand.Stop -> {
+                output.writeUtf8(command.requestId, MAX_COMMAND_ID_BYTES)
+                output.writeLong(command.generation)
+            }
             is AgentHubIpcCommand.OpenConversation ->
                 output.writeUtf8(command.conversationId, MAX_CONVERSATION_ID_BYTES)
             else -> Unit
@@ -277,7 +289,7 @@ internal object AgentHubIpcProtocol {
                     userCreatedAtEpochMs = input.readLong(),
                 ),
             )
-            2 -> AgentHubIpcCommand.Stop(commandId)
+            2 -> AgentHubIpcCommand.Stop(commandId, input.readUtf8(MAX_COMMAND_ID_BYTES), input.readLong())
             3 -> AgentHubIpcCommand.ClearConversation(commandId)
             4 -> AgentHubIpcCommand.OpenConversation(
                 commandId,

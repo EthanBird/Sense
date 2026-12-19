@@ -18,6 +18,9 @@ internal data class KeyboardSceneRequest(
     val clipboardPageIndex: Int,
     val voiceSurfaceState: VoiceSurfaceState?,
     val fontScale: Float,
+    val pinnedClips: Set<String> = emptySet(),
+    val recentSymbols: List<String> = emptyList(),
+    val recentEmoji: List<String> = emptyList(),
     val primaryLegendMode: PrimaryKeyboardLegendMode = PrimaryKeyboardLegendMode.SWIPE_HINTS,
     val pinyinCompositionActive: Boolean = false,
     val t9CompositionActive: Boolean = false,
@@ -190,7 +193,9 @@ internal class KeyboardSceneBuilder(
 
         val categoryIndex =
             request.symbolCategoryIndex.coerceIn(0, SymbolCatalog.categories.lastIndex)
-        val values = SymbolCatalog.categories[categoryIndex].values
+        val original = SymbolCatalog.categories[categoryIndex].values
+        val values = if (categoryIndex == 0 && request.recentSymbols.isNotEmpty())
+            (request.recentSymbols + original).distinct() else original
         val grid = checkNotNull(target.symbolGridBounds)
         val columns = 4
         val itemWidth = grid.width() / columns
@@ -283,7 +288,9 @@ internal class KeyboardSceneBuilder(
         val itemWidth = (request.viewWidth - metrics.horizontalPadding * 2) / columns
         val viewportHeight = geometry.gridBottom - geometry.gridTop
         val itemHeight = max(metrics.dp(46f), viewportHeight / 3f)
-        val values = EmojiCatalog.categories[groupIndex].values
+        val original = EmojiCatalog.categories[groupIndex].values
+        val values = if (groupIndex == 0 && request.recentEmoji.isNotEmpty())
+            (request.recentEmoji + original).distinct() else original
         val contentRows = (values.size + columns - 1) / columns
         target.emojiScrollState.configure(contentRows * itemHeight, viewportHeight)
         target.emojiGridBounds = RectF(
@@ -327,6 +334,13 @@ internal class KeyboardSceneBuilder(
         val headerTop = chromeBottom(request)
         val headerHeight = metrics.dp(36f)
         val headerIconWidth = metrics.dp(39f)
+        if (request.viewWidth >= metrics.dp(275f)) keys += Key(
+            label = "查找",
+            action = KeyAction.Clipboard(KeyboardClipboardAction.MANAGE),
+            bounds = RectF(request.viewWidth - headerIconWidth * 4.4f, headerTop,
+                request.viewWidth - headerIconWidth * 3, headerTop + headerHeight),
+            style = KeyStyle.TOOL,
+        )
         keys += Key(
             label = "",
             action = KeyAction.Clipboard(KeyboardClipboardAction.REFRESH),
@@ -406,7 +420,7 @@ internal class KeyboardSceneBuilder(
             val text = request.clipboardItems[slot.sourceIndex]
             val previewLines = clipboardPreviewLines(
                 text = text,
-                maximumWidth = slot.right - slot.left - metrics.dp(62f),
+                maximumWidth = slot.right - slot.left - metrics.dp(94f),
                 fontScale = request.fontScale,
             )
             keys += Key(
@@ -415,6 +429,13 @@ internal class KeyboardSceneBuilder(
                 bounds = RectF(slot.left, slot.top, slot.right, slot.bottom),
                 style = KeyStyle.CARD,
                 secondaryLabel = previewLines.second,
+            )
+            keys += Key(
+                label = if (text in request.pinnedClips) "★" else "☆",
+                action = KeyAction.Clipboard(KeyboardClipboardAction.PIN, slot.sourceIndex),
+                bounds = RectF(slot.right - metrics.dp(66f), slot.top, slot.right - metrics.dp(32f),
+                    minOf(slot.bottom, slot.top + metrics.dp(36f))),
+                style = KeyStyle.TOOL,
             )
             keys += Key(
                 label = "",

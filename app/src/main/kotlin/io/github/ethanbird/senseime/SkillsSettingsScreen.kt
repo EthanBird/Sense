@@ -18,6 +18,7 @@ internal class SkillsSettingsScreen(
     bundledState: ByteArray?,
     initiallyEditing: Boolean = false,
     private val openActions: () -> Unit = {},
+    private val openPhrases: () -> Unit = {},
     private val onPaneChanged: () -> Unit = {},
 ) : AutoCloseable {
     var isEditorOpen: Boolean = initiallyEditing
@@ -110,6 +111,7 @@ internal class SkillsSettingsScreen(
                 onResumeDraft = ::resumeLibraryDraft,
                 onBackToLibrary = { showLibrary() },
                 onOpenActions = openActions,
+                onOpenPhrases = openPhrases,
                 onCreate = ::startCreatingAgentSkill,
                 onTemplateSelected = ::applySkillTemplate,
                 onDiscard = ::discardCurrentAgentSkillDraft,

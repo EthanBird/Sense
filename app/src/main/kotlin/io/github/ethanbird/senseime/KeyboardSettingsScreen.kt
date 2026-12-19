@@ -89,10 +89,15 @@ internal class KeyboardSettingsScreen(
 ) : AutoCloseable {
     private val controller = KeyboardSettingsController(repository, tasks)
     private var binding: Binding? = null
+    private lateinit var typingView: TypingSettingsView
     private val persistSymbolsRunnable = Runnable(::persistSymbolsFromEditor)
 
     fun createView(): View {
         val root = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+        typingView = TypingSettingsView(activity, views) { next ->
+            persist(KeyboardSettingsMutation.Typing(next, next.shortcuts != binding?.snapshot?.typing?.shortcuts))
+        }
+        root.addView(typingView)
         root.addView(views.text(R.string.keyboard_scheme_body, 13f, R.color.sense_secondary))
 
         val scheme = views.accessibleSpinner(R.string.keyboard_scheme_label).apply {
@@ -255,6 +260,7 @@ internal class KeyboardSettingsScreen(
                 active.status.text = result.fold(
                     onSuccess = { persisted ->
                         renderSnapshot(active, persisted)
+                        typingView.refreshTrial()
                         activity.getString(R.string.keyboard_auto_saved)
                     },
                     onFailure = { error ->
@@ -292,6 +298,7 @@ internal class KeyboardSettingsScreen(
 
     private fun renderSnapshot(current: Binding, value: ImePreferencesV1) {
         current.snapshot = value
+        typingView.bind(value.typing)
         current.programmatic = true
         try {
             current.scheme.setSelection(

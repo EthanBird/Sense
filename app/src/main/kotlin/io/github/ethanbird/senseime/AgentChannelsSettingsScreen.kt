@@ -39,6 +39,13 @@ internal class AgentChannelsSettingsScreen(
 
     fun createView(): View {
         val root = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+        root.addView(views.text("我控制远程 Agent", 18f, R.color.sense_primary, Typeface.BOLD))
+        root.addView(views.text("使用自己的 Telegram Web 或飞书账号，不共享本机机器人的凭据或会话。", 13f, R.color.sense_secondary))
+        root.addView(Button(activity).apply {
+            text = "打开我的远程会话"
+            setOnClickListener { activity.startActivity(android.content.Intent(activity, RemoteChatsActivity::class.java)) }
+        })
+        root.addView(views.text("允许外部调用本机 Sense", 18f, R.color.sense_primary, Typeface.BOLD).withTop(views.dp(20)))
         root.addView(views.text(R.string.agent_channels_body, 13f, R.color.sense_secondary))
 
         val telegramEnabled = views.switch(R.string.agent_channel_telegram_enable).apply {

@@ -53,6 +53,8 @@ data class AgentHubToolStep(
     val title: String,
     val detail: String,
     val state: AgentHubToolState,
+    val liveText: String = "",
+    val pageLayout: String = "",
 )
 
 enum class AgentHubActionState {
@@ -358,7 +360,8 @@ class SenseAgentHubRuntime private constructor(context: Context) : AgentHubPort 
         runCatching {
             applicationContext.startForegroundService(
                 Intent(applicationContext, SenseAiBrainService::class.java)
-                    .setAction(SenseAiBrainService.ACTION_PROMOTE_DURABLE_RUN),
+                    .setAction(SenseAiBrainService.ACTION_PROMOTE_DURABLE_RUN)
+                    .putExtra("requestId", requestId).putExtra("generation", generation),
             )
         }
         brainClient.start(request)
@@ -384,7 +387,8 @@ class SenseAgentHubRuntime private constructor(context: Context) : AgentHubPort 
         runCatching {
             applicationContext.startService(
                 Intent(applicationContext, SenseAiBrainService::class.java)
-                    .setAction(SenseAiBrainService.ACTION_STOP_DURABLE_RUN),
+                    .setAction(SenseAiBrainService.ACTION_STOP_DURABLE_RUN)
+                    .putExtra("requestId", requestId).putExtra("generation", generation),
             )
         }
         brainClient.cancel(
@@ -734,6 +738,25 @@ class SenseAgentHubRuntime private constructor(context: Context) : AgentHubPort 
             instance ?: SenseAgentHubRuntime(context).also { instance = it }
         }
 
+        internal fun preview(call: io.github.ethanbird.senseime.brain.api.AgentToolCall, text: String, layout: String) {
+            val hub = instance ?: return
+            hub.mainHandler.post {
+                val state = hub.projection
+                if (state.requestId == null || state.requestId != call.requestId ||
+                    state.generation != call.runGeneration || !state.running
+                ) return@post
+                val index = state.tools.indexOfLast { it.toolCallId == call.callId && it.toolName == call.tool.wireValue }
+                if (index < 0) return@post
+                val step = state.tools[index]
+                val next = step.copy(liveText = text.takeLast(240), pageLayout = layout.take(450))
+                if (step != next) {
+                    hub.projection = state.copy(revision = state.revision + 1,
+                        tools = state.tools.toMutableList().also { it[index] = next })
+                    hub.publish()
+                }
+            }
+        }
+
         const val SESSION_FIELD_IDENTITY = "sense.agent-hub.default"
         const val MAX_USER_MESSAGE_CHARS = 12_000
         const val CURRENT_CONVERSATION_ID = "current"
@@ -766,7 +789,7 @@ internal fun List<AgentHubToolStep>.merge(event: AiEvent.AgentProgress): List<Ag
             (event.toolCallId != null && existing.toolCallId == event.toolCallId)
     }
     if (index < 0) return (this + next).takeLast(24)
-    return toMutableList().also { it[index] = next }
+    return toMutableList().also { it[index] = next.copy(liveText = this[index].liveText, pageLayout = this[index].pageLayout) }
 }
 
 internal class AgentConversationStore(context: Context) {

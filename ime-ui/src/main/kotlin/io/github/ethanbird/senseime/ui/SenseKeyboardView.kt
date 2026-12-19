@@ -1,5 +1,8 @@
 package io.github.ethanbird.senseime.ui
 
+import io.github.ethanbird.senseime.config.TypingOptions
+import io.github.ethanbird.senseime.config.KeyboardTheme
+import io.github.ethanbird.senseime.config.FeedbackMode
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.res.Configuration
@@ -58,6 +61,8 @@ class SenseKeyboardView @JvmOverloads constructor(
         CLEAR(KeyboardClipboardAction.CLEAR),
         DELETE(KeyboardClipboardAction.DELETE),
         REFRESH(KeyboardClipboardAction.REFRESH),
+        PIN(KeyboardClipboardAction.PIN),
+        MANAGE(KeyboardClipboardAction.MANAGE),
         ;
 
         internal companion object {
@@ -89,6 +94,21 @@ class SenseKeyboardView @JvmOverloads constructor(
     }
 
     var keyListener: KeyListener? = null
+    var paletteItemListener: ((String, Boolean) -> Unit)? = null
+    var paletteHoldListener: ((String, Boolean) -> Boolean)? = null
+    private var recentSymbols = emptyList<String>()
+    private var recentEmoji = emptyList<String>()
+    fun setPaletteHistory(symbols: List<String>, emoji: List<String>, immediate: Boolean) {
+        if (symbols == recentSymbols && emoji == recentEmoji) return
+        recentSymbols = symbols
+        recentEmoji = emoji
+        // A tap should not move the next key out from under another finger.
+        if (immediate && (panel == KeyboardPanel.SYMBOLS || panel == KeyboardPanel.EMOJI)) {
+            rebuildKeys(width, height)
+            invalidate()
+        }
+    }
+    var candidateHoldListener: ((Long, Int) -> Boolean)? = null
     var candidateListener: ((revision: Long, sourceIndex: Int) -> Unit)? = null
     var associationDismissListener: (() -> Unit)? = null
     var candidateInteractionListener: ((Boolean) -> Unit)? = null
@@ -105,6 +125,10 @@ class SenseKeyboardView @JvmOverloads constructor(
 
     private val density = resources.displayMetrics.density
     private val metrics = KeyboardMetrics.fromDensity(density, resources.configuration.fontScale)
+    private val previewPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        textSize = density * 23f
+        textAlign = android.graphics.Paint.Align.CENTER
+    }
     private val keyboardScene = MutableKeyboardScene()
     private val sceneBuilder = KeyboardSceneBuilder(metrics)
     private val scaledTouchSlop =
@@ -127,6 +151,7 @@ class SenseKeyboardView @JvmOverloads constructor(
     private val voiceWaveformBuffer = VoiceWaveformBuffer()
 
     private var clipboardItems: List<String> = emptyList()
+    private var pinnedClips: Set<String> = emptySet()
     private var voiceSurfaceState: VoiceSurfaceState? = null
     private var emojiGroupIndex = 0
     private var symbolCategoryIndex = 0
@@ -158,12 +183,22 @@ class SenseKeyboardView @JvmOverloads constructor(
             candidateListener?.invoke(revision, sourceIndex)
         }
 
+        override fun onCandidateHold(revision: Long, sourceIndex: Int): Boolean =
+            candidateHoldListener?.invoke(revision, sourceIndex) == true
+
         override fun onCandidateDismiss() {
             associationDismissListener?.invoke()
         }
 
         override fun onCandidateInteraction(active: Boolean) {
             candidateInteractionListener?.invoke(active)
+        }
+
+        override fun onPaletteHold(text: String, emoji: Boolean): Boolean =
+            paletteHoldListener?.invoke(text, emoji) == true
+
+        override fun onPaletteItem(text: String, emoji: Boolean) {
+            paletteItemListener?.invoke(text, emoji) ?: onText(text)
         }
 
         override fun onText(text: String) {
@@ -323,9 +358,47 @@ class SenseKeyboardView @JvmOverloads constructor(
         scaledTouchSlop = scaledTouchSlop,
         scheduler = frameScheduler,
         clock = SystemKeyboardInteractionClock,
-        haptics = ViewKeyboardHaptics(this),
+        haptics = ViewKeyboardHaptics(this) { metrics.typing.feedback != FeedbackMode.OFF },
         actions = interactionActions,
     )
+
+    private var pendingSince = 0L
+    private val revealPending = Runnable {
+        if (!candidatePanel.candidatesReady && candidatePanel.composing.isNotEmpty()) {
+            metrics.pendingVisible = true
+            invalidate()
+        }
+    }
+
+    fun setTypingOptions(options: TypingOptions) {
+        if (metrics.typing == options) return
+        metrics.typing = options
+        updatePalette(resources.configuration)
+        keyboardRenderer.updateSurface(width, height, resources.configuration.fontScale)
+        rebuildKeys(width, height)
+        invalidate()
+    }
+
+    private fun updatePalette(configuration: Configuration) {
+        palette.update(when (metrics.typing.theme) {
+            KeyboardTheme.SYSTEM -> configuration.isNightMode()
+            KeyboardTheme.LIGHT -> false
+            KeyboardTheme.DARK, KeyboardTheme.CONTRAST -> true
+        })
+    }
+
+    fun setEditorLabels(enter: String?, punctuation: String?) {
+        metrics.enterLabel = enter
+        metrics.fieldPunctuation = punctuation
+        invalidate()
+    }
+
+    fun setFooterAction(label: String?) {
+        if (metrics.footerLabel == label) return
+        metrics.footerLabel = label
+        rebuildKeys(width, height)
+        invalidate()
+    }
 
     private val rendererState = object : KeyboardRendererState {
         override val viewWidth: Int
@@ -508,6 +581,14 @@ class SenseKeyboardView @JvmOverloads constructor(
             fontScale = resources.configuration.fontScale,
             association = association,
         )
+        if (values != null || text.isEmpty()) {
+            removeCallbacks(revealPending)
+            pendingSince = 0L
+            metrics.pendingVisible = false
+        } else if (pendingSince == 0L) {
+            pendingSince = android.os.SystemClock.uptimeMillis()
+            postDelayed(revealPending, 80)
+        }
         if (change.cancelInteraction) interaction.cancelCandidatePointers()
         if (change.cancelSettle) interaction.stopCandidateSettle()
         if (change.requiresKeySceneRebuild || t9SceneChanged ||
@@ -650,7 +731,10 @@ class SenseKeyboardView @JvmOverloads constructor(
         if (candidatePanel.association && value != KeyboardPanel.LETTERS) {
             associationDismissListener?.invoke()
         }
-        if (value == KeyboardPanel.EMOJI) keyboardScene.emojiScrollState.reset()
+        if (value == KeyboardPanel.EMOJI) {
+            emojiGroupIndex = 0
+            keyboardScene.emojiScrollState.reset()
+        }
         if (value == KeyboardPanel.SYMBOLS) {
             symbolCategoryIndex = 0
             keyboardScene.symbolCategoryScrollState.reset()
@@ -797,7 +881,8 @@ class SenseKeyboardView @JvmOverloads constructor(
         keyboardScene.voiceWaveformBounds.setEmpty()
     }
 
-    fun showClipboard(values: List<String>) {
+    fun showClipboard(values: List<String>, pinned: Set<String> = emptySet()) {
+        pinnedClips = pinned
         interaction.cancelAllTouches()
         clipboardItems = values
         clipboardPageIndex = 0
@@ -807,7 +892,8 @@ class SenseKeyboardView @JvmOverloads constructor(
         invalidate()
     }
 
-    fun updateClipboard(values: List<String>) {
+    fun updateClipboard(values: List<String>, pinned: Set<String> = emptySet()) {
+        pinnedClips = pinned
         clipboardItems = values
         val pageCount =
             ((clipboardItems.size + CLIPBOARD_ITEMS_PER_PAGE - 1) /
@@ -912,7 +998,7 @@ class SenseKeyboardView @JvmOverloads constructor(
         super.onConfigurationChanged(newConfig)
         interaction.onConfigurationChanged()
         metrics.updateFontScale(newConfig.fontScale)
-        palette.update(newConfig.isNightMode())
+        updatePalette(newConfig)
         keyboardRenderer.updateSurface(width, height, newConfig.fontScale)
         relayoutCandidates()
         rebuildKeys(width, height)
@@ -924,11 +1010,39 @@ class SenseKeyboardView @JvmOverloads constructor(
         super.onDraw(canvas)
         renderPassCount += 1L
         interaction.onDrawCompleted(keyboardRenderer.draw(canvas, rendererState))
+        val now = android.os.SystemClock.uptimeMillis()
+        for (key in keyboardScene.keys) {
+            if (key.releasedAt == 0L) continue
+            if (now - key.releasedAt >= 90L) {
+                key.releasedAt = 0L
+                continue
+            }
+            val b = key.bounds
+            postInvalidateOnAnimation(
+                (b.left - 2 * density).toInt(), (b.top - 2 * density).toInt(),
+                (b.right + 2 * density + 1).toInt(), (b.bottom + 2 * density + 1).toInt(),
+            )
+        }
+        if (metrics.typing.preview && panel == KeyboardPanel.LETTERS && interaction.aiSurfaceState == null) {
+            for (key in keyboardScene.keys) {
+                if (key.code !in 'a'.code..'z'.code || !interaction.isKeyPressed(key)) continue
+                val cx = key.bounds.centerX().coerceIn(23f * density, maxOf(23f * density, width - 23f * density))
+                val y = (key.bounds.top - density * 4).coerceAtLeast(40f * density)
+                previewPaint.color = palette.color(0xff204998.toInt(), 0xffc4d8ff.toInt())
+                canvas.drawRoundRect(cx - 22*density, y - 39*density, cx + 22*density, y, 10*density, 10*density, previewPaint)
+                previewPaint.color = palette.color(android.graphics.Color.WHITE, 0xff162744.toInt())
+                canvas.drawText(key.label, cx, y - 11*density, previewPaint)
+            }
+        }
     }
 
     @SuppressLint("ClickableViewAccessibility")
-    override fun onTouchEvent(event: MotionEvent): Boolean =
-        interaction.onTouchEvent(event)
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_DOWN && !candidatePanel.candidatesReady &&
+            event.y < metrics.candidateHeight && candidateTakesToolbar()
+        ) revealPending.run()
+        return interaction.onTouchEvent(event)
+    }
 
     override fun dispatchHoverEvent(event: MotionEvent): Boolean =
         candidateAccessibility.dispatchHoverEvent(event) || super.dispatchHoverEvent(event)
@@ -948,6 +1062,8 @@ class SenseKeyboardView @JvmOverloads constructor(
 
     override fun onDetachedFromWindow() {
         candidateAccessibility.detach()
+        removeCallbacks(revealPending)
+        pendingSince = 0L
         interaction.onDetached()
         super.onDetachedFromWindow()
     }
@@ -976,6 +1092,9 @@ class SenseKeyboardView @JvmOverloads constructor(
                 emojiGroupIndex = emojiGroupIndex,
                 symbolCategoryIndex = symbolCategoryIndex,
                 clipboardItems = clipboardItems,
+                pinnedClips = pinnedClips,
+                recentSymbols = recentSymbols,
+                recentEmoji = recentEmoji,
                 clipboardPageIndex = clipboardPageIndex,
                 voiceSurfaceState = voiceSurfaceState,
                 fontScale = resources.configuration.fontScale,

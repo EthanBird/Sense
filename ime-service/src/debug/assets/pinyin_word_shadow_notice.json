@@ -1,0 +1,60 @@
+{
+  "title": "Sense debug-only word trigram shadow model",
+  "license": "CC-BY-2.0-FR",
+  "licenseUrl": "https://creativecommons.org/licenses/by/2.0/fr/",
+  "authors": "Tatoeba contributors; per-sentence names in pinyin_character_lm_attribution.tsv; model transformation by Sense contributors",
+  "attribution": {
+    "file": "pinyin_character_lm_attribution.tsv",
+    "sha256": "acfb932b806f02bd53b57f4a902628fea2c29f6efda7a785a11be432ac22173a",
+    "sentences": 77733,
+    "contributors": 932
+  },
+  "sourceSentenceUrlTemplate": "https://tatoeba.org/en/sentences/show/{sentenceId}",
+  "source": {
+    "id": "tatoeba-cmn-detailed-20260926",
+    "fileName": "cmn_sentences_detailed.tsv.bz2",
+    "format": "tatoeba-detailed-bz2",
+    "url": "https://downloads.tatoeba.org/exports/per_language/cmn/cmn_sentences_detailed.tsv.bz2",
+    "sha256": "8b689948972ff7676dd3fb28bef092e893959e6c561dbf06c8434e3d668adfea",
+    "license": "CC-BY-2.0-FR",
+    "licenseUrl": "https://creativecommons.org/licenses/by/2.0/fr/",
+    "licenseEvidence": "https://tatoeba.org/ar/downloads",
+    "attributionPolicy": "Preserve sentence id, contributor, https://tatoeba.org/en/sentences/show/<id>, license and modification metadata per selected sentence; preserve the contributor index with any future model distribution"
+  },
+  "trainingPartition": {
+    "fileName": "train.jsonl",
+    "sha256": "e710abf1ccdfcffe416bed9e99304cb898d71ff4c1bc5f702ab11e54eff4b0de",
+    "records": 76736,
+    "segments": 94195,
+    "characters": 776701,
+    "domains": {
+      "conversational-heuristic": 29292,
+      "general-heuristic": 47185,
+      "technical-heuristic": 259
+    }
+  },
+  "dictionaryDependency": {
+    "file": "pinyin_lexicon.bin",
+    "sha256": "71258c3d1b4cade8693a13564ead0217a7e92068bbe554ecc806ae0f3a08e800",
+    "license": "GPL-3.0",
+    "notice": "RIME-FROST-NOTICE.txt",
+    "projection": {
+      "format": "SPLX/3",
+      "operation": "remove-tier-2"
+    },
+    "runtimeAsset": {
+      "format": "SPLX/4",
+      "bytes": 46495514,
+      "sha256": "edc44ba08920436ee0b6fbbfed6adad7e5028ac35c2ce4af87c5394fdf046232"
+    }
+  },
+  "transformation": "Existing grouped Han train split; SPLX unigram Viterbi; top 16000 repeated words; bigram and trigram counts >= 2. No evaluation data used for fitting.",
+  "rebuild": "python tools/train_word_shadow.py .artifacts/input-quality/lm-corpus-v1",
+  "vocabulary": 16000,
+  "transitions": [
+    44187,
+    34370
+  ],
+  "bytes": 1146982,
+  "sha256": "a84463cf189395bf1f400d9c4d121a67b496960f054fc8adc327583abb714db9"
+}

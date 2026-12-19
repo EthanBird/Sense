@@ -107,6 +107,8 @@ class MemoryUserLexicon(
     private val maximumRecordsPerLookupCode: Int = DEFAULT_MAXIMUM_RECORDS_PER_LOOKUP_CODE,
 ) : UserLexicon {
     private val records = LinkedHashMap<Pair<String, String>, LearnedPhrase>()
+    // Only the last accepted word can be reselected. Keep the exact evidence, not a guessed penalty.
+    private var recentLearning: Pair<LearnedPhrase, LearnedPhrase?>? = null
     private val fullIndex = HashMap<String, MutableSet<Pair<String, String>>>()
     private val initialsIndex = HashMap<String, MutableSet<Pair<String, String>>>()
     private val aliasIndex = HashMap<String, MutableSet<Pair<String, String>>>()
@@ -272,6 +274,7 @@ class MemoryUserLexicon(
             addBoundedIndexEntry(aliasIndex, alias, key)
         }
         onRecord(value)
+        recentLearning = value to previous
         trimToBudgets(full)
         return value
     }
@@ -317,6 +320,36 @@ class MemoryUserLexicon(
         val full = PinyinSyllableSegmenter.normalize(fullPinyin)
         val key = full to text
         return removeRecord(key)
+    }
+
+    @Synchronized
+    fun retractLatest(learned: LearnedPhrase): Boolean {
+        val (latest, previous) = recentLearning ?: return false
+        val key = learned.fullPinyin to learned.text
+        if (latest !== learned || records[key] !== latest) return false
+        recentLearning = null
+        if (previous == null) return removeRecord(key)
+        if (latest.initials != previous.initials) removeIndexEntry(initialsIndex, latest.initials, key)
+        latest.aliases.forEach { removeIndexEntry(aliasIndex, it, key) }
+        records[key] = previous
+        addBoundedIndexEntry(initialsIndex, previous.initials, key)
+        previous.aliases.forEach { addBoundedIndexEntry(aliasIndex, it, key) }
+        onRecord(previous)
+        return true
+    }
+
+    /** Snapshot for the local vocabulary editor, never passed to the model. */
+    @Synchronized
+    fun personalEntries(): List<LearnedPhrase> = records.values.toList()
+
+    @Synchronized
+    fun undoForget(value: LearnedPhrase): Boolean {
+        val key = value.fullPinyin to value.text
+        if (key in records) return false
+        restore(value)
+        trimToBudgets()
+        onRecord(records[key] ?: return false)
+        return true
     }
 
     private fun restore(value: LearnedPhrase) {
@@ -477,6 +510,7 @@ class MemoryUserLexicon(
 
     private fun removeRecord(key: Pair<String, String>): Boolean {
         val previous = records.remove(key) ?: return false
+        if (recentLearning?.first === previous) recentLearning = null
         removeIndexEntry(fullIndex, previous.fullPinyin, key)
         removeIndexEntry(initialsIndex, previous.initials, key)
         previous.aliases.forEach { alias -> removeIndexEntry(aliasIndex, alias, key) }

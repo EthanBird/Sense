@@ -510,12 +510,26 @@ internal class KeyboardKeyRenderer(
         pressed: Boolean,
     ) {
         paint.style = Paint.Style.FILL
-        paint.color = if (pressed) {
-            color(0xFF5B7DF0.toInt(), 0xFF6D61D8.toInt())
-        } else if (key.style == KeyStyle.ACTION) {
-            color(0xFFCED6E1.toInt(), 0xFF242526.toInt())
-        } else {
-            color(0xEFFFFFFF.toInt(), 0xFF303132.toInt())
+        val contrast = metrics.typing.theme == io.github.ethanbird.senseime.config.KeyboardTheme.CONTRAST
+        val base = when {
+            contrast -> if (key.style == KeyStyle.ACTION) 0xff363b45.toInt() else 0xff000000.toInt()
+            key.style == KeyStyle.ACTION -> color(0xFFC8D4E4.toInt(), 0xFF303744.toInt())
+            else -> color(Color.WHITE, 0xFF424955.toInt())
+        }
+        val down = color(0xffa9ccff.toInt(), 0xff506fa0.toInt())
+        val tail = if (key.releasedAt > 0L && !pressed) {
+            val age = android.os.SystemClock.uptimeMillis() - key.releasedAt
+            if (age >= 85L) { key.releasedAt = 0; 0f } else (1f - age / 85f).coerceIn(0f, 1f)
+        } else 0f
+        if (!pressed) {
+            paint.color = if (contrast) Color.WHITE else color(0xffafbccc.toInt(), 0xff11151c.toInt())
+            canvas.drawRoundRect(key.bounds.left, key.bounds.top + dp(1f), key.bounds.right,
+                key.bounds.bottom + dp(1f), metrics.keyRadius, metrics.keyRadius, paint)
+        }
+        paint.color = when {
+            pressed -> down
+            tail > 0f -> androidx.core.graphics.ColorUtils.blendARGB(base, down, tail)
+            else -> base
         }
         canvas.drawRoundRect(key.bounds, metrics.keyRadius, metrics.keyRadius, paint)
         if (isActiveSkillSource(state, key) && !state.hasAuroraSibling) {
@@ -523,12 +537,15 @@ internal class KeyboardKeyRenderer(
         }
 
         paint.style = Paint.Style.FILL
-        paint.color = if (pressed) {
-            Color.WHITE
-        } else {
-            color(0xFF111827.toInt(), 0xFFF6F7F9.toInt())
+        paint.color = color(0xFF142034.toInt(), Color.WHITE)
+        val actionLabel = when (key.code) {
+            KeyCodes.ENTER -> metrics.enterLabel.takeIf { state.candidates.composing.isEmpty() }
+            KeyCodes.COMMA -> metrics.fieldPunctuation
+            KeyCodes.PERIOD -> if (metrics.fieldPunctuation != null) "." else null
+            else -> null
         }
-        val icon = key.icon
+        val label = actionLabel ?: key.label
+        val icon = key.icon.takeIf { actionLabel == null }
         // Compact landscape preserves the primary label; gesture bindings remain
         // available even when the secondary legend has no readable space.
         val visualLegend = key.visualLegend?.takeUnless {
@@ -554,16 +571,16 @@ internal class KeyboardKeyRenderer(
                 )
             }
         } else {
-            paint.textSize = sp(if (key.label.length > 2) 13f else 20f)
+            paint.textSize = sp(if (label.length > 1) 14f else 20f)
             paint.textAlign = Paint.Align.CENTER
             val labelCenterY = if (fontScale > 1f) {
-                text.fitToBox(paint, key.label, key.bounds.width() - dp(4f),
+                text.fitToBox(paint, label, key.bounds.width() - dp(4f),
                     key.bounds.height() - legendBand - dp(4f))
                 key.bounds.centerY() + legendBand / 2f
             } else key.bounds.centerY() + if (visualLegend == null) 0f else dp(3f)
             text.drawCentered(
                 canvas,
-                key.label,
+                label,
                 paint,
                 key.bounds.centerX(),
                 labelCenterY,
@@ -571,8 +588,8 @@ internal class KeyboardKeyRenderer(
         }
 
         if (visualLegend != null) {
-            paint.color = color(0xFF7C8799.toInt(), 0xFF83868D.toInt())
-            paint.textSize = sp(8.5f)
+            paint.color = color(0xFF536478.toInt(), 0xFFCAD6E8.toInt())
+            paint.textSize = sp(9.5f)
             paint.textAlign = Paint.Align.CENTER
             if (fontScale > 1f) {
                 text.fitToBox(paint, visualLegend, key.bounds.width() - dp(4f), legendBand - dp(2f))
@@ -784,6 +801,13 @@ internal class KeyboardKeyRenderer(
             paint.style = Paint.Style.FILL
             paint.color = color(0x244F7CF5, 0x405E63D8)
             canvas.drawRoundRect(key.bounds, dp(12f), dp(12f), paint)
+        }
+        if (key.code == KeyCodes.FOOTER_ACTION) {
+            paint.color = color(0xff2156ae.toInt(), 0xffb0cfff.toInt())
+            paint.textAlign = Paint.Align.CENTER
+            paint.textSize = sp(14f)
+            text.drawCentered(canvas, key.label, paint, key.bounds.centerX(), key.bounds.centerY())
+            return
         }
         drawIcon(
             canvas = canvas,

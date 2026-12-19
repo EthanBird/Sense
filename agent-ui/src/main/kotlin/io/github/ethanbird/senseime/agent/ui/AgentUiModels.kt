@@ -30,6 +30,8 @@ data class AgentToolUi(
     val title: String,
     val detail: String = "",
     val state: AgentToolState = AgentToolState.RUNNING,
+    val pageLayout: String = "",
+    val liveText: String = "",
 )
 
 data class AgentConversationUi(
@@ -73,6 +75,7 @@ data class AgentUiState(
     val selectedToolIndex: Int = 0,
     val draft: String = "",
     val draftCursor: Int = 0,
+    val originalSelection: String = "",
     val composing: Boolean = false,
     val inputTokens: Int = 0,
     val outputTokens: Int = 0,
@@ -89,10 +92,13 @@ data class AgentUiActions(
     val onClose: () -> Unit = {},
     val onCloseComposer: () -> Unit = {},
     val onHistory: () -> Unit = {},
+    val onRemoteChats: () -> Unit = {},
     val onMore: () -> Unit = {},
     val onDismissMenu: () -> Unit = {},
     val onComposerTap: () -> Unit = {},
+    val onPlaceCursor: (Int) -> Unit = {},
     val onSend: () -> Unit = {},
+    val onInsertDraft: () -> Unit = {},
     val onStop: () -> Unit = {},
     val onNewChat: () -> Unit = {},
     val onAdd: () -> Unit = {},
@@ -104,6 +110,7 @@ data class AgentUiActions(
     val onToolClose: () -> Unit = {},
     val onCopyMessage: (AgentMessageUi) -> Unit = {},
     val onInsertMessage: (AgentMessageUi) -> Unit = {},
+    val onAppendMessage: (AgentMessageUi) -> Unit = {},
     val onOpenConversation: (String) -> Unit = {},
     val onGoldQuote: () -> Unit = {},
     val onCancelAction: () -> Unit = {},

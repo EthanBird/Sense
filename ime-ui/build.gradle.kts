@@ -24,6 +24,7 @@ android {
 
 dependencies {
     implementation(project(":core-input"))
+    implementation(project(":ime-config"))
     implementation("androidx.customview:customview:1.1.0")
     implementation("androidx.core:core:1.12.0")
     constraints {

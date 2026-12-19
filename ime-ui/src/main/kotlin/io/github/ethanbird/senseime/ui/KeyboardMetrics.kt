@@ -18,6 +18,11 @@ internal class KeyboardMetrics private constructor(
     val candidateControlWidth: Float,
     val expandedCandidateStatusHeight: Float,
 ) {
+    var typing = io.github.ethanbird.senseime.config.TypingOptions()
+    var enterLabel: String? = null
+    var fieldPunctuation: String? = null
+    var footerLabel: String? = null
+    var pendingVisible = false
     var chromeScale: Float = 1f
         private set
     val candidateHeight: Float get() = dp(45f) * chromeScale

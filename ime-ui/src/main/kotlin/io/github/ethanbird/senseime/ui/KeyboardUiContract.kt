@@ -22,6 +22,8 @@ enum class KeyboardClipboardAction {
     CLEAR,
     DELETE,
     REFRESH,
+    PIN,
+    MANAGE,
 }
 
 enum class KeyboardEditorAction {

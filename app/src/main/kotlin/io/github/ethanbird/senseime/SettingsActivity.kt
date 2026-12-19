@@ -28,6 +28,8 @@ import io.github.ethanbird.senseime.brain.api.ProviderPresetId
 
 class SettingsActivity : ComponentActivity() {
     private val navigation = SettingsNavigationState()
+    private val scrollBySection = mutableMapOf<SettingsSection, Int>()
+    private var renderedSection: SettingsSection? = null
     private val sectionBackCallback = object : OnBackPressedCallback(false) {
         override fun handleOnBackPressed() {
             navigateBack()
@@ -37,6 +39,8 @@ class SettingsActivity : ComponentActivity() {
     private lateinit var screenContent: LinearLayout
     private lateinit var bottomNavigation: LinearLayout
     private lateinit var statusText: TextView
+    private lateinit var enableIme: Button
+    private lateinit var chooseIme: Button
     private val settingsViews by lazy { SettingsViewFactory(this) }
     private var activeSectionScreen: AutoCloseable? = null
     private var activeSpeechScreen: SpeechSettingsScreen? = null
@@ -64,6 +68,7 @@ class SettingsActivity : ComponentActivity() {
             bundledState = savedInstanceState?.getByteArray(STATE_SKILL_DRAFTS),
             initiallyEditing = savedInstanceState?.getBoolean(STATE_SKILL_EDITOR) ?: false,
             openActions = { showSection(SettingsSection.ACTION_SKILLS) },
+            openPhrases = { showSection(SettingsSection.KEYBOARD) },
             onPaneChanged = { screenScroll.post { screenScroll.scrollTo(0, 0) } },
         )
         setContentView(buildContent())
@@ -175,6 +180,9 @@ class SettingsActivity : ComponentActivity() {
 
     private fun renderCurrentSection() {
         if (!::screenContent.isInitialized) return
+        renderedSection?.let { scrollBySection[it] = screenScroll.scrollY }
+        val rendering = navigation.current
+        renderedSection = rendering
         releaseActiveSection()
         sectionBackCallback.isEnabled = navigation.current != SettingsSection.HOME
         screenContent.removeAllViews()
@@ -295,7 +303,9 @@ class SettingsActivity : ComponentActivity() {
                 screenContent.addView(screen.createView().withTop(dp(20)))
             }
         }
-        screenScroll.post { screenScroll.scrollTo(0, 0) }
+        screenScroll.post {
+            if (renderedSection == rendering) screenScroll.scrollTo(0, scrollBySection[rendering] ?: 0)
+        }
     }
 
     private fun releaseActiveSection(persistSkillDraft: Boolean = true) {
@@ -343,12 +353,22 @@ class SettingsActivity : ComponentActivity() {
         addBrandHeader(showTagline = true)
         statusText = text(R.string.ime_disabled, 16f, R.color.sense_primary, Typeface.BOLD)
         screenContent.addView(card(R.string.ime_status_title, statusText).withTop(dp(26)))
-        screenContent.addView(primaryButton(R.string.enable_ime) {
+        enableIme = primaryButton(R.string.enable_ime) {
             handleEffect(SettingsEffect.OpenInputMethodSettings)
-        }.withTop(dp(14)))
-        screenContent.addView(secondaryButton(R.string.switch_ime) {
+        }.withTop(dp(14))
+        screenContent.addView(enableIme)
+        chooseIme = secondaryButton(R.string.switch_ime) {
             handleEffect(SettingsEffect.ShowInputMethodPicker)
-        }.withTop(dp(10)))
+        }.withTop(dp(10))
+        screenContent.addView(chooseIme)
+        screenContent.addView(Button(this).apply {
+            text = "个人词库与剪贴板"
+            minimumHeight = dp(48)
+            setOnClickListener {
+                startActivity(Intent().setClassName(this@SettingsActivity,
+                    "io.github.ethanbird.senseime.service.LocalDataActivity"))
+            }
+        }.withTop(dp(14)))
         screenContent.addView(
             text(R.string.settings_home_shortcuts, 13f, R.color.sense_secondary, Typeface.BOLD)
                 .withTop(dp(28)),
@@ -386,20 +406,25 @@ class SettingsActivity : ComponentActivity() {
         addCategory(SettingsSection.VOICE, R.string.settings_voice_title, R.string.settings_voice_summary)
         addCategory(SettingsSection.MIC, R.string.settings_mic_title, R.string.settings_mic_summary)
         addCategory(SettingsSection.ABOUT, R.string.settings_about_title, R.string.settings_about_summary)
-        screenContent.addView(text(R.string.version_label, 12f, R.color.sense_secondary).withTop(dp(24)))
+        screenContent.addView(settingsViews.text(getString(R.string.version_label, settingsViews.installedVersion), 12f, R.color.sense_secondary).withTop(dp(24)))
     }
 
     private fun renderBottomNavigation() {
         bottomNavigation.removeAllViews()
         listOf(
-            Triple(SettingsSection.HOME, R.string.settings_tab_home, "⌂"),
-            Triple(SettingsSection.AGENT, R.string.settings_tab_agent, "◎"),
-            Triple(SettingsSection.SKILLS, R.string.settings_tab_skills, "✦"),
-            Triple(SettingsSection.MORE, R.string.settings_tab_more, "···"),
+            Triple(SettingsSection.HOME, R.string.settings_tab_home, R.drawable.sense_tab_home),
+            Triple(SettingsSection.AGENT, R.string.settings_tab_agent, R.drawable.sense_tab_agent),
+            Triple(SettingsSection.SKILLS, R.string.settings_tab_skills, R.drawable.sense_tab_skills),
+            Triple(SettingsSection.MORE, R.string.settings_tab_more, R.drawable.sense_tab_more),
         ).forEach { (section, label, icon) ->
             val selected = navigation.topLevel == section
             val tab = TextView(this).apply {
-                text = "$icon\n${getString(label)}"
+                text = getString(label)
+                val glyph = getDrawable(icon)?.mutate()?.apply {
+                    setTint(getColor(if (selected) R.color.sense_accent else R.color.sense_secondary))
+                }
+                setCompoundDrawablesWithIntrinsicBounds(null, glyph, null, null)
+                compoundDrawablePadding = dp(3)
                 textSize = 13f
                 gravity = Gravity.CENTER
                 minimumHeight = dp(56)
@@ -508,6 +533,9 @@ class SettingsActivity : ComponentActivity() {
 
     private fun renderSoul() {
         renderDetailHeader(R.string.settings_soul_title, R.string.settings_soul_summary)
+        screenContent.addView(primaryButton(R.string.memory_reader) {
+            startActivity(Intent(this, MemoryReaderActivity::class.java))
+        }.withTop(dp(16)))
         screenContent.addView(
             card(
                 R.string.soul_retention_title,
@@ -534,6 +562,8 @@ class SettingsActivity : ComponentActivity() {
         val enabled = manager.enabledInputMethodList.any { it.packageName == packageName }
         val current = Settings.Secure.getString(contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)
             ?.let(ComponentName::unflattenFromString)?.packageName == packageName
+        enableIme.visibility = if (!enabled && !current) View.VISIBLE else View.GONE
+        chooseIme.visibility = if (enabled && !current) View.VISIBLE else View.GONE
         statusText.setText(when {
             current -> R.string.settings_ime_active
             enabled -> R.string.ime_enabled

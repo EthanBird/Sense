@@ -41,6 +41,22 @@ class AgentEventJournal private constructor(
     private var lastFrameOffset = NO_PREVIOUS_FRAME
     private var lastSequence = 0L
     private var recordCount = 0L
+    // Transient checkpoint every 128 frames, rebuilt while recovery already verifies the chain.
+    private val recordOffsets = ArrayList<Long>()
+
+    @Synchronized
+    fun readSequence(sequence: Long): AgentJournalRecord? {
+        ensureUsable()
+        if (sequence !in 1..lastSequence) return null
+        val block = ((sequence - 1L) / 128L).toInt()
+        var offset = recordOffsets[block]
+        repeat(128) {
+            val header = readHeader(offset)
+            if (header.sequence == sequence) return readFrame(offset, header).record
+            offset = checkedFrameEnd(offset, header.bodyLength)
+        }
+        return null
+    }
 
     /**
      * Starts one retained run by durably writing its complete input snapshot as sequence N.
@@ -65,7 +81,7 @@ class AgentEventJournal private constructor(
                 contentType = contentType,
                 payload = payload,
                 lexicalText = lexicalText,
-                attributes = attributes,
+                attributes = attributes + ("recorded_at_ms" to System.currentTimeMillis().toString()),
             ),
             durable = true,
         )
@@ -391,6 +407,7 @@ class AgentEventJournal private constructor(
             )
         }
 
+        if ((sequence - 1L) % 128L == 0L) recordOffsets.add(offset)
         lastSequence = sequence
         lastFrameOffset = offset
         recordCount = Math.addExact(recordCount, 1L)
@@ -440,6 +457,7 @@ class AgentEventJournal private constructor(
                 )
             }
             readFrame(position, header)
+            if ((header.sequence - 1L) % 128L == 0L) recordOffsets.add(position)
             lastFrameOffset = position
             lastSequence = header.sequence
             recordCount = Math.addExact(recordCount, 1L)
@@ -947,7 +965,7 @@ class AgentJournalRun internal constructor(
             contentType = contentType,
             payload = payload,
             lexicalText = lexicalText,
-            attributes = attributes,
+            attributes = attributes + ("recorded_at_ms" to System.currentTimeMillis().toString()),
         )
         return if (durable) journal.append(draft) else journal.appendDeferred(draft)
     }

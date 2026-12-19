@@ -273,6 +273,13 @@ internal class KeyboardGestureCoordinator(
      * Returns true when a threshold-crossed hold consumed the frozen ordinary
      * target. Short taps remain available to the pointer router.
      */
+    fun disarmSpace(pointerId: Int) {
+        if (aiHoldSession.owns(pointerId) && aiHoldSession.armedGeneration() != null) {
+            clearScheduledAiHold()
+            aiHoldSession.cancelAll()
+        }
+    }
+
     fun finishAiPointer(pointerId: Int, eventTimeMillis: Long): Boolean =
         when (aiHoldSession.pointerUp(pointerId, eventTimeMillis)) {
             AiHoldGestureSession.Outcome.SHORT_TAP -> {
@@ -909,7 +916,6 @@ internal class KeyboardGestureCoordinator(
     private fun commitSkillSelection(direction: KeyboardSkillDirection) {
         val binding = pickerOptions?.binding(direction) ?: return
         KeyboardBuiltInGesturePolicy.command(binding)?.let { command ->
-            haptics.perform(HapticFeedbackConstants.KEYBOARD_TAP)
             actions.onKey(command.keyCode)
             return
         }

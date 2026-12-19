@@ -40,6 +40,16 @@ internal object KeyboardHeightDragPolicy {
 internal sealed interface KeyboardSettingsMutation {
     fun applyTo(latest: ImePreferencesV1): ImePreferencesV1
 
+    data class Typing(
+        val value: io.github.ethanbird.senseime.config.TypingOptions,
+        val editPhrases: Boolean,
+    ) : KeyboardSettingsMutation {
+        // The IME may have pinned or demoted a word since this screen loaded.
+        override fun applyTo(latest: ImePreferencesV1) = latest.copy(
+            typing = if (editPhrases) value else value.copy(shortcuts = latest.typing.shortcuts),
+        )
+    }
+
     data class InputScheme(
         val value: ChineseInputScheme,
     ) : KeyboardSettingsMutation {

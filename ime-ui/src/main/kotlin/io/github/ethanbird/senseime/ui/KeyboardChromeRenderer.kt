@@ -120,9 +120,14 @@ internal class KeyboardChromeRenderer(
                 paint = paint,
                 x = dp(10f),
                 centerY = dp(10f) * metrics.chromeScale,
-                maximumWidth = state.viewWidth - dp(20f),
+                maximumWidth = (state.viewWidth - dp(20f) - if (metrics.pendingVisible) sp(44f) else 0f).coerceAtLeast(1f),
                 trimTrailingWhitespace = false,
             )
+            if (metrics.pendingVisible) {
+                paint.textAlign = Paint.Align.RIGHT
+                paint.color = color(0xff2459aa.toInt(), 0xffb6ceff.toInt())
+                text.drawCentered(canvas, "更新中", paint, state.viewWidth - dp(10f), dp(10f) * metrics.chromeScale)
+            }
         }
         if (candidates.candidates.isEmpty()) return
 
@@ -298,12 +303,13 @@ internal class KeyboardChromeRenderer(
             )
         }
         paint.style = Paint.Style.FILL
-        // Keep the retained batch visually identical while the next async
-        // decode is pending. Readiness is an interaction contract rather than
-        // a theme state; changing text opacity on every key press looks like
-        // a full candidate-strip flash.
-        paint.color = color(0xFF172033.toInt(), 0xFFF3F4F7.toInt())
-        paint.isFakeBoldText = false
+        val first = candidate.sourceIndex == 0 && !state.candidates.association
+        paint.color = when {
+            metrics.pendingVisible -> color(0xff697888.toInt(), 0xff9da8b9.toInt())
+            first -> color(0xff194fa9.toInt(), 0xffa9caff.toInt())
+            else -> color(0xFF172033.toInt(), 0xFFF3F4F7.toInt())
+        }
+        paint.isFakeBoldText = first
         paint.textSize = state.candidates.textSizePx
         paint.textAlign = Paint.Align.LEFT
         val saveCount = canvas.save()
@@ -315,6 +321,11 @@ internal class KeyboardChromeRenderer(
             candidate.textAnchor,
             CandidateTextVerticalPolicy.centerY(bounds.top, bounds.bottom, density),
         )
+        paint.isFakeBoldText = false
+        if (first && !metrics.pendingVisible) {
+            canvas.drawRoundRect(bounds.centerX - dp(8f), bounds.bottom - dp(3f),
+                bounds.centerX + dp(8f), bounds.bottom - dp(1f), dp(1f), dp(1f), paint)
+        }
         canvas.restoreToCount(saveCount)
     }
 

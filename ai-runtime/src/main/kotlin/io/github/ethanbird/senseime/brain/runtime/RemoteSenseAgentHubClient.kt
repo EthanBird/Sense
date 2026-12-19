@@ -172,7 +172,7 @@ class RemoteSenseAgentHubClient private constructor(context: Context) : AgentHub
     )
 
     override fun stopAsync(callback: AgentHubCommandCallback): AgentHubCommandHandle = submit(
-        AgentHubIpcCommand.Stop(UUID.randomUUID().toString()),
+        AgentHubIpcCommand.Stop(UUID.randomUUID().toString(), serverProjection.requestId.orEmpty(), serverProjection.generation),
         callback,
     )
 

@@ -83,8 +83,11 @@ internal class SettingsViewFactory(
         minimumHeight = dp(48)
     }
 
+    val installedVersion: String get() =
+        activity.packageManager.getPackageInfo(activity.packageName, 0).versionName.orEmpty()
+
     fun badge(): TextView =
-        text(R.string.stage_badge, 12f, R.color.sense_accent, Typeface.BOLD).apply {
+        text(activity.getString(R.string.stage_badge, installedVersion), 12f, R.color.sense_accent, Typeface.BOLD).apply {
             gravity = Gravity.CENTER
             setPadding(dp(12), dp(7), dp(12), dp(7))
             background = rounded(
@@ -147,10 +150,12 @@ internal class SettingsViewFactory(
         setTextColor(Color.WHITE)
         typeface = Typeface.DEFAULT_BOLD
         background = rounded(activity.getColor(R.color.sense_accent), dp(14).toFloat())
+        foreground = selectableItemBackground()
+        minimumHeight = dp(52)
         setOnClickListener { action() }
         layoutParams = LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
-            dp(52),
+            LinearLayout.LayoutParams.WRAP_CONTENT,
         )
     }
 
@@ -160,10 +165,12 @@ internal class SettingsViewFactory(
         textSize = 15f
         setTextColor(activity.getColor(R.color.sense_primary))
         background = rounded(activity.getColor(R.color.sense_surface), dp(14).toFloat())
+        foreground = selectableItemBackground()
+        minimumHeight = dp(52)
         setOnClickListener { action() }
         layoutParams = LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
-            dp(52),
+            LinearLayout.LayoutParams.WRAP_CONTENT,
         )
     }
 

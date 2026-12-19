@@ -46,6 +46,55 @@ class MemoryBrowseIntegrationTest {
     }
 
     @Test
+    fun oneItemPagesKeepConflictingPreferencesAndActionEvidenceIncludingAfterReopen() {
+        val directory = Files.createTempDirectory("sense-memory-evidence").toFile()
+        try {
+            val actions = ActionHistoryStore.openForTest(directory)
+            actions.appendSucceeded(io.github.ethanbird.senseime.brain.api.ActionSkillResult(
+                "ok", "gold_quote", "查价", "123", "美元", "123 美元", "fixture", "https://fixture.invalid", 102,
+            )).getOrThrow()
+            actions.appendFailed("error", "gold_quote", Exception("查价超时"), 103).getOrThrow()
+            AgentEventJournal.open(directory).use { journal ->
+                val old = journal.beginRun("first", 1, byteArrayOf(), "text/plain", "我喜欢蓝色")
+                old.appendText(AgentJournalKind.EXPERIENCE_EVENT, "旧偏好：蓝色",
+                    attributes = mapOf("source_record_ids" to "journal:1"))
+                val next = journal.beginRun("second", 2, byteArrayOf(), "text/plain", "以后改为绿色")
+                next.appendText(AgentJournalKind.EXPERIENCE_EVENT, "新偏好：绿色",
+                    attributes = mapOf("source_record_ids" to "journal:3"))
+                val source = JournalAgentMemorySearchSource({ actions }, { journal })
+                val seen = linkedSetOf<String>()
+                var token: String? = null
+                do {
+                    val page = source.browsePage(AgentToolArguments.MemorySearch(maxResults = 1, cursor = token), null, null)
+                    assertTrue(page.hits.size <= 1)
+                    for (hit in page.hits) {
+                        assertTrue(seen.add(hit.id))
+                        assertTrue(hit.occurredAtMs > 0L)
+                        assertNotNull(source.readEvidence(hit.id, hit.localEvidenceOffset))
+                        if (hit.channel == "experience_event") {
+                            assertTrue(source.readEvidence(hit.evidenceRecordIds.single(), -1)!!.contains("色"))
+                        }
+                    }
+                    token = page.nextCursor
+                    assertTrue(seen.size <= 6)
+                } while (token != null)
+                assertEquals(6, seen.size)
+                val failure = actions.search("查价超时", 10).hits.first { it.requestId == "error" }
+                assertTrue(actions.evidence(failure.id, failure.evidenceOffset)!!.contains("超时"))
+                assertNull(actions.evidence("action:wrong", failure.evidenceOffset))
+                repeat(130) { next.appendText(AgentJournalKind.FINAL, "消息-$it", durable = false) }
+                assertEquals("消息-124", journal.readSequence(129)?.lexicalText)
+            }
+            AgentEventJournal.open(directory).use { journal ->
+                assertEquals("我喜欢蓝色", journal.readSequence(1)?.lexicalText)
+                assertEquals("消息-123", journal.readSequence(128)?.lexicalText)
+                assertEquals("消息-124", journal.readSequence(129)?.lexicalText)
+                assertNull(journal.readSequence(135))
+            }
+        } finally { directory.deleteRecursively() }
+    }
+
+    @Test
     fun actionOnlyHistoryHasRealPaginationAndStableCursors() {
         val directory = Files.createTempDirectory("sense-action-list").toFile()
         try {

@@ -11,12 +11,17 @@ import android.view.ViewConfiguration
  * Single internal action boundary. [SenseKeyboardView] adapts its public
  * listener properties to one instance of this sink.
  */
+private val TYPING_STYLES = setOf(KeyStyle.LETTER, KeyStyle.ACTION, KeyStyle.T9_PRIMARY)
+
 internal interface KeyboardInteractionActionSink {
     fun onKey(code: Int)
     fun onCandidate(revision: Long, sourceIndex: Int)
+    fun onCandidateHold(revision: Long, sourceIndex: Int): Boolean = false
     fun onCandidateDismiss() = Unit
     fun onCandidateInteraction(active: Boolean) = Unit
     fun onText(text: String)
+    fun onPaletteItem(text: String, emoji: Boolean) = onText(text)
+    fun onPaletteHold(text: String, emoji: Boolean): Boolean = false
     fun onClipboardAction(action: KeyboardClipboardAction, index: Int)
     fun onEditorAction(action: KeyboardEditorAction)
     fun onSettingsAction()
@@ -96,7 +101,38 @@ internal class KeyboardInteractionController(
         swipeThreshold = dp(22f),
         maximumHorizontalDrift = dp(34f),
     )
+    private val spaceDrag = SpaceCursorDrag(density)
     private val pressedTargets = SparseArray<FrozenTouchTarget>(4)
+    private var holdId = -1
+    private var holdX = 0f
+    private var holdY = 0f
+    private val candidateHold = Runnable {
+        val id = holdId
+        holdId = -1
+        val frozen = pressedTargets.get(id)
+        if (frozen is FrozenTouchTarget.KeyValue) {
+            val key = frozen.key
+            if (actions.onPaletteHold(key.label, key.style == KeyStyle.EMOJI)) {
+                cancelAllTouches()
+                haptics.perform(HapticFeedbackConstants.LONG_PRESS)
+            }
+            return@Runnable
+        }
+        val target = frozen as? FrozenTouchTarget.CandidateValue ?: return@Runnable
+        if (!candidatePanel.association && candidatePanel.candidatesReady &&
+            target.revision == candidatePanel.candidateRevision &&
+            actions.onCandidateHold(target.revision, target.sourceIndex)
+        ) {
+            cancelCandidatePointers()
+            candidatePanel.cancelAllDrags()
+            haptics.perform(HapticFeedbackConstants.LONG_PRESS)
+        }
+    }
+    private fun disarmHold() {
+        if (holdId < 0) return
+        scheduler.remove(candidateHold)
+        holdId = -1
+    }
     private val backspaceRepeatSession = BackspaceRepeatSession()
     private val tapGesturePolicy = TouchInputReducer.GesturePolicy.tapOnly()
     private val pageScrollGesturePolicy = TouchInputReducer.GesturePolicy.verticalScroll(
@@ -322,6 +358,20 @@ internal class KeyboardInteractionController(
                     val pointerId = event.getPointerId(pointerIndex)
                     val x = event.getX(pointerIndex)
                     val y = event.getY(pointerIndex)
+                    if (holdId == pointerId && (kotlin.math.abs(x - holdX) > scaledTouchSlop ||
+                        kotlin.math.abs(y - holdY) > scaledTouchSlop)) disarmHold()
+                    if (spaceDrag.move(pointerId, x, y)) {
+                        gestureCoordinator.disarmSpace(pointerId)
+                        touchReducer.cancel(pointerId)
+                        pressedTargets.remove(pointerId)
+                        actionDispatcher.flushKeys()
+                        val steps = spaceDrag.takeSteps()
+                        repeat(kotlin.math.abs(steps)) {
+                            actions.onKey(if (steps < 0) KeyCodes.CURSOR_LEFT else KeyCodes.CURSOR_RIGHT)
+                        }
+                        scheduler.invalidate()
+                        return@repeat
+                    }
                     gestureCoordinator.movePointer(pointerId, x, y, event.eventTime)
                     if (gestureCoordinator.pickerOwns(pointerId)) return@repeat
                     if (gestureCoordinator.blocksOrdinaryPointer(pointerId)) return@repeat
@@ -458,6 +508,17 @@ internal class KeyboardInteractionController(
             touchReducer.onDown(pointerId, target, x, y)
         }
         pressedTargets.put(pointerId, target)
+        disarmHold()
+        val holdCandidate = target is FrozenTouchTarget.CandidateValue && target.revision >= 0 &&
+            !candidatePanel.association && candidatePanel.candidatesReady
+        val holdItem = target is FrozenTouchTarget.KeyValue &&
+            (target.key.style == KeyStyle.EMOJI || target.key.style == KeyStyle.SYMBOL)
+        if (isPrimary && (holdCandidate || holdItem)) {
+            holdId = pointerId
+            holdX = x
+            holdY = y
+            scheduler.postDelayed(candidateHold, 450L)
+        }
         if (target.isCandidatePointerTarget()) candidatePointerActivity.down(pointerId)
         if (isCollapsedCandidateScrollTarget(target)) {
             stopCandidateSettle()
@@ -482,12 +543,16 @@ internal class KeyboardInteractionController(
             startBackspaceRepeat(pointerId)
         }
         gestureCoordinator.beginPointer(pointerId, key, x, y, event.eventTime)
-        if (
-            target !is FrozenTouchTarget.CandidateGridArea &&
-            target !is FrozenTouchTarget.CandidateStripArea &&
-            target !is FrozenTouchTarget.PanelScrollArea
-        ) {
-            haptics.perform(HapticFeedbackConstants.KEYBOARD_TAP)
+        if (key?.code == KeyCodes.SPACE && metrics.typing.spaceCursor && candidatePanel.composing.isEmpty()) {
+            spaceDrag.begin(pointerId, x, y)
+        }
+        if (key != null && key.scrollPanel == null && key.style in TYPING_STYLES) {
+            key.releasedAt = 0L
+            if (metrics.typing.sound) host.interactionContext.getSystemService(android.media.AudioManager::class.java)
+                ?.playSoundEffect(android.media.AudioManager.FX_KEYPRESS_STANDARD)
+            if (metrics.typing.feedback == io.github.ethanbird.senseime.config.FeedbackMode.SYSTEM) {
+                haptics.perform(HapticFeedbackConstants.KEYBOARD_TAP)
+            }
         }
         invalidateTouchTarget(target)
         return true
@@ -495,6 +560,8 @@ internal class KeyboardInteractionController(
 
     private fun handlePointerUp(event: MotionEvent, pointerIndex: Int): Boolean {
         val pointerId = event.getPointerId(pointerIndex)
+        if (pointerId == holdId) disarmHold()
+        if (spaceDrag.end(pointerId)) return true
         candidatePointerActivity.up(pointerId)
         val x = event.getX(pointerIndex)
         val y = event.getY(pointerIndex)
@@ -565,6 +632,15 @@ internal class KeyboardInteractionController(
             invalidateTouchTarget(originalTarget)
         }
         if (activationTarget != null && activationGesture != null) {
+            val key = (activationTarget as? FrozenTouchTarget.KeyValue)?.key
+            if (key != null && key.style in TYPING_STYLES && !metrics.typing.reduceMotion) {
+                key.releasedAt = clock.uptimeMillis()
+            }
+            if (activationGesture == TouchInputReducer.Gesture.TAP &&
+                (activationTarget is FrozenTouchTarget.CandidateValue ||
+                    activationTarget is FrozenTouchTarget.CandidateControlValue ||
+                    key != null && key.style !in TYPING_STYLES)
+            ) haptics.perform(HapticFeedbackConstants.KEYBOARD_TAP)
             actionDispatcher.activate(activationTarget, activationGesture)
             if (
                 activationGesture == TouchInputReducer.Gesture.TAP &&
@@ -591,6 +667,7 @@ internal class KeyboardInteractionController(
      * disturbing simultaneous physical-key pointers.
      */
     fun cancelCandidatePointers() {
+        disarmHold()
         candidatePointerActivity.cancel()
         var changed = false
         for (index in pressedTargets.size() - 1 downTo 0) {
@@ -651,7 +728,9 @@ internal class KeyboardInteractionController(
         actionDispatcher.canStartSkillGesture(key)
 
     private fun clearOrdinaryPointerCore() {
+        disarmHold()
         candidatePointerActivity.cancel()
+        spaceDrag.clear()
         touchReducer.cancelAll()
         pressedTargets.clear()
         panelScroll.clear()
@@ -712,7 +791,8 @@ internal class KeyboardInteractionController(
             is FrozenTouchTarget.KeyValue -> {
                 val panel = target.key.scrollPanel
                 if (panel == null) {
-                    invalidateDirtyBounds(target.bounds)
+                    invalidateDirtyBounds(target.bounds,
+                        metrics.typing.preview && target.key.code in 'a'.code..'z'.code)
                 } else {
                     invalidateScrollPanel(panel)
                 }
@@ -724,13 +804,17 @@ internal class KeyboardInteractionController(
         }
     }
 
-    private fun invalidateDirtyBounds(bounds: RectF) {
+    private fun invalidateDirtyBounds(bounds: RectF, includePreview: Boolean = false) {
         if (bounds.isEmpty) return
         val padding = dp(2f)
+        val cx = if (includePreview) bounds.centerX().coerceIn(dp(23f), maxOf(dp(23f), width - dp(23f))) else 0f
+        val left = if (includePreview) minOf(bounds.left, cx - dp(22f)) else bounds.left
+        val right = if (includePreview) maxOf(bounds.right, cx + dp(22f)) else bounds.right
+        val top = if (includePreview) bounds.top - dp(43f) else bounds.top
         scheduler.postInvalidateOnAnimation(
-            (bounds.left - padding).toInt().coerceAtLeast(0),
-            (bounds.top - padding).toInt().coerceAtLeast(0),
-            (bounds.right + padding + 1f).toInt().coerceAtMost(width),
+            (left - padding).toInt().coerceAtLeast(0),
+            (top - padding).toInt().coerceAtLeast(0),
+            (right + padding + 1f).toInt().coerceAtMost(width),
             (bounds.bottom + padding + 1f).toInt().coerceAtMost(height),
         )
     }

@@ -32,6 +32,24 @@ class AgentExternalEditorWriterTest {
     }
 
     @Test
+    fun changingSelectionWhileFinishingCompositionAbortsTheWrite() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val document = SpannableStringBuilder("原文不动")
+        Selection.setSelection(document, 0, 2)
+        var valid = true
+        val connection = object : BaseInputConnection(View(activity), true) {
+            override fun getEditable(): Editable = document
+            override fun finishComposingText(): Boolean {
+                valid = false
+                Selection.setSelection(document, 4)
+                return true
+            }
+        }
+        assertFalse(AgentExternalEditorWriter.insert(connection, "误写") { valid })
+        assertEquals("原文不动", document.toString())
+    }
+
+    @Test
     fun rejectsEmptyAnswerWithoutTouchingTheEditor() {
         assertFalse(AgentExternalEditorWriter.insert(null, "answer"))
         assertFalse(AgentExternalEditorWriter.insert(null, "  "))

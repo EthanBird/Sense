@@ -13,6 +13,14 @@ internal class JournalAgentMemorySearchSource(
     private val actionHistory: () -> ActionHistoryStore? = { null },
     private val journal: () -> AgentEventJournal?,
 ) : AgentMemorySearchSource {
+    internal fun readEvidence(id: String, offset: Long): String? = when {
+        id.startsWith("journal:") -> id.removePrefix("journal:").toLongOrNull()?.let { sequence ->
+            journal()?.readSequence(sequence)?.lexicalText?.take(65_536)
+        }
+        id.startsWith("action:") -> actionHistory()?.evidence(id, offset)
+        else -> null
+    }
+
     override fun browsePage(
         arguments: AgentToolArguments.MemorySearch,
         excludeRequestId: String?,
@@ -35,7 +43,8 @@ internal class JournalAgentMemorySearchSource(
             actionPosition = MemoryBrowseCursor.END
         }
         val actionReservation = if (actionPosition != MemoryBrowseCursor.END && journalPosition != MemoryBrowseCursor.END) {
-            minOf(2, arguments.maxResults / 2)
+            if (arguments.maxResults == 1 && cursor.action == MemoryBrowseCursor.START &&
+                cursor.journal != MemoryBrowseCursor.START) 1 else minOf(2, arguments.maxResults / 2)
         } else if (actionPosition != MemoryBrowseCursor.END) arguments.maxResults else 0
         val journalLimit = arguments.maxResults - actionReservation
         val journalPage = if (journalPosition != MemoryBrowseCursor.END && journalLimit > 0) {
@@ -55,6 +64,7 @@ internal class JournalAgentMemorySearchSource(
                 text = browseExcerpt(record, arguments.includeTrace),
                 source = "${record.kind.name}:${record.requestId}",
                 channel = if (record.kind == AgentJournalKind.EXPERIENCE_EVENT) "experience_event" else "session_evidence",
+                occurredAtMs = record.attributes["recorded_at_ms"]?.toLongOrNull() ?: 0L,
                 evidenceRecordIds = record.attributes["source_record_ids"]?.split(',')
                     ?.filter(String::isNotBlank).orEmpty().ifEmpty { listOf("journal:${record.sequence}") },
             )
@@ -69,7 +79,7 @@ internal class JournalAgentMemorySearchSource(
             ).also { actionPosition = it.nextBeforeByte ?: MemoryBrowseCursor.END }
         } else null
         val actionHits = actionPage?.hits.orEmpty().map { hit ->
-            AgentMemorySearchHit(hit.id, hit.text, hit.source, "action_skill_history", listOf(hit.id))
+            AgentMemorySearchHit(hit.id, hit.text, hit.source, "action_skill_history", listOf(hit.id), hit.occurredAtMs, hit.evidenceOffset)
         }
         val more = journalPosition != MemoryBrowseCursor.END || actionPosition != MemoryBrowseCursor.END
         return AgentMemorySearchPage(
@@ -151,6 +161,7 @@ internal class JournalAgentMemorySearchSource(
                 source = "${hit.kind.name}:${hit.requestId}",
                 channel = channel,
                 evidenceRecordIds = sourceRecordIds,
+                occurredAtMs = hit.attributes["recorded_at_ms"]?.toLongOrNull() ?: 0L,
             )
         }
         val actionSource = actionHistory()
@@ -167,6 +178,8 @@ internal class JournalAgentMemorySearchSource(
                     source = hit.source,
                     channel = "action_skill_history",
                     evidenceRecordIds = listOf(hit.id),
+                    occurredAtMs = hit.occurredAtMs,
+                    localEvidenceOffset = hit.evidenceOffset,
                 )
             }
         val reservedActionSlots = actionHits.size.coerceAtMost(minOf(2, maxResults))

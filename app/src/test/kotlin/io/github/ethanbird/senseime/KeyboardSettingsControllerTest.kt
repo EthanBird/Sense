@@ -10,6 +10,16 @@ import org.junit.Test
 
 class KeyboardSettingsControllerTest {
     @Test
+    fun changingFeedbackPreservesWordsPinnedFromAnotherWindow() {
+        val stale = ImePreferencesV1().typing.copy(preview = true)
+        val current = ImePreferencesV1(typing = stale.copy(preview = false, shortcuts = "chengche=程彻"))
+        val result = KeyboardSettingsMutation.Typing(stale, editPhrases = false).applyTo(current)
+        assertEquals("chengche=程彻", result.typing.shortcuts)
+        assertTrue(result.typing.preview)
+        assertEquals("", KeyboardSettingsMutation.Typing(stale, editPhrases = true).applyTo(result).typing.shortcuts)
+    }
+
+    @Test
     fun heightDragUpdatesPreviewLiveAndPersistsTheSameOrientation() {
         assertEquals(
             KeyboardHeightPreviewState(heightDp = 512, landscape = false),

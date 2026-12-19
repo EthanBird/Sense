@@ -214,7 +214,7 @@ class PendingPinyinWaitServiceTest {
         fun request(): Any {
             val composition = field(service, "composition").get(service) as PinyinComposition
             return Class.forName("io.github.ethanbird.senseime.service.CandidateDecodeRequest").declaredConstructors.single()
-                .apply { isAccessible = true }.newInstance(composition, "", 0L, FakeDecoder(), PinyinSyllableSegmenter(listOf("wo", "xi", "huan", "bei", "jing", "ni", "hao")))
+                .apply { isAccessible = true }.newInstance("", false, composition, "", 0L, FakeDecoder(), PinyinSyllableSegmenter(listOf("wo", "xi", "huan", "bei", "jing", "ni", "hao")))
         }
         fun deliver(text: String) {
             val composition = field(service, "composition").get(service) as PinyinComposition
